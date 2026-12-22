@@ -9,7 +9,8 @@ Meters, in the T-pose. |x| is used for x, so pieces are symmetric. Every piece h
             z, x       [low, high] limits; "rise": the lower limit goes up by this much per meter of |x|
             offset     distance to the skin; "smooth": rounds of tightening, so it bridges hollows
   skirt   rows: [[z, half width, half depth], ...] from the waist down; hem: height at the front, side and back;
-            folds: count and depth; slit: angle of its front edge, height where it opens, degrees open at the hem
+            folds: count and depth; slit: angle of its front edge, height where it opens, degrees open at the hem,
+            degrees of overlap above it; "curve": lower = wide open from the top (0.8)
   sleeve  rows: [[x, radius], ...] (null = follow the arm); pleats: count and depth
   feathers  x and radius of the ring they grow from, count, length [low, high], and angle away from the arm
   shoe    z: height of the top; offset; toe: how far the point goes past the toes; heel: degrees the foot is tilted.
@@ -243,7 +244,7 @@ def build_skirt(body, name, p, cols=241, rows=48):
     for k in t:
         # Degrees between the two edges: they overlap above the slit
         z0 = top + (front - top) * k
-        opening = slit["open"] * np.clip((slit["top"] - z0) / (slit["top"] - front), 0, 1) ** 0.8
+        opening = slit["open"] * np.clip((slit["top"] - z0) / (slit["top"] - front), 0, 1) ** slit.get("curve", 0.8)
         lap = slit["overlap"] * np.clip((z0 - slit["top"]) / (top - slit["top"]) * 4, 0, 1)
         angle = slit["angle"] + u * (360 - opening + lap)
         a = np.radians(angle)

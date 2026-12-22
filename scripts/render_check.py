@@ -109,7 +109,7 @@ def render(image, name, step, head=False):
     ref = bpy.data.images.load(str((ROOT / image).resolve()))
     tall = max(v.co.z for v in me.vertices)
     ref_w = tall * ref.size[0] / ref.size[1]
-    (left, front), (right, back) = (f([v.co[:2] for v in me.vertices], axis=0) for f in (np.min, np.max))
+    (left, front), (right, back) = (f([v.co[:2] for d in (me, *extra) for v in d.vertices], axis=0) for f in (np.min, np.max))
     box, bottom, shown = (0, 0, 1, 1), 0, max(HEIGHT, tall + 0.15)
     span, deep, mid_x, mid_y = right - left, back - front, (left + right) / 2, (front + back) / 2
 

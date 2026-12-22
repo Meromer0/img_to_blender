@@ -7,7 +7,7 @@ A pipeline that takes a reference image of a character and modifies a base 3D mo
 
 > **Status: early.** This repository started as `gif_to_blender` (sprite animations to skeletal animation) and is
 > being repurposed. Body proportions work from image to model, and the skin color is set by hand;
-> basic face shape and eye color work too, and hair built from a list of locks, and clothes built around the body. Pose isn't implemented yet.
+> basic face shape and eye color work too, and hair built from a list of locks, clothes built around the body, and the pose of the image.
 
 ## Why
 
@@ -34,8 +34,8 @@ model to `assets/models/<name>.blend`; the original `.blend` is never overwritte
 | 2. Face and eyes | Nose, mouth, chin, lips, mole and eye color, in a separate shape key | `apply_face.py` | `face.json` |
 | 3. Hair and head accessories | New geometry that follows the head bone: hair, and optionally a headband and a blindfold | `apply_hair.py` | `hair.json` |
 | 4. Clothes and accessories | New geometry that follows the armature, built in groups. Lace, patterns and trims are painted as textures. High heels also tilt the feet and raise the model | `apply_clothes.py` | `clothes.json` |
-| 5. Pose | The armature's pose, matched to the image. The rest pose stays a T-pose | Not implemented yet | |
-| 6. Details (optional) | Finer versions of parts that were kept simple, such as painted lace | Not implemented yet | |
+| 5. Pose | The armature's pose, matched to the image: limb directions from the detected joints, turns of the body, head and feet by eye. The rest pose stays a T-pose | `apply_pose.py` | `stance.json` |
+| 6. Details (optional) | Finer versions of parts that were kept simple, such as painted lace | None yet | |
 
 The `apply_*.py` scripts save the copy, so close it in Blender first. They all run the same way:
 
@@ -108,7 +108,7 @@ in T-pose and facing -Y.
 
   Use `python.exe` rather than `blender-mcp.exe`, which stops working if its folder is moved.
 - Reference images in `refs/`, named `<name>_ref.jpg` (not committed: bring your own).
-- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `render_check.py` and `clip_test.py` use Blender's bundled Python).
+- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `apply_pose.py`, `render_check.py` and `clip_test.py` use Blender's bundled Python).
 - ComfyUI running with the SDPose model and nodes, and a `.env` copied from `.env.example` with your ComfyUI address and
   output folder.
 

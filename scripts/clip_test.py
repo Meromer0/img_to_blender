@@ -5,6 +5,7 @@ Usage:
   blender --background female_model.blend --python-exit-code 1 --python scripts/clip_test.py
 With an image it also writes temp/<name>/clip_<pose>.png, with the body covered (see render_check.py).
 
+If the file was saved in a pose (see apply_pose.py), it's tested too, as final_pose.
 Run it on the base model too: some contact is normal (e.g. behind a bent knee), so what matters is what the changes added.
 Only faces that are more than FAR apart in the T-pose count, to leave out the folds of the skin at the joints.
 """
@@ -73,11 +74,20 @@ def main():
     faces = [tuple(p.vertices) for p in ob.data.polygons if p.material_index == skin]
     part = [group[f[0]] for f in faces]
 
+    saved = {b.name: b.matrix_basis.copy() for b in arm.pose.bones}
     set_pose(arm, {})
     rest = posed(ob)
     center = np.array([rest[list(f)].mean(axis=0) for f in faces])
-    for pose, turns in POSES.items():
-        set_pose(arm, turns)
+    poses = dict(POSES)
+    if any(abs(x) > 1e-4 for b in arm.pose.bones for row in saved[b.name] - b.matrix_basis for x in row):
+        poses["final_pose"] = saved
+    for pose, turns in poses.items():
+        if pose == "final_pose":
+            for b in arm.pose.bones:
+                b.matrix_basis = saved[b.name]
+            bpy.context.view_layer.update()
+        else:
+            set_pose(arm, turns)
         co = posed(ob)
         tree = BVHTree.FromPolygons(co.tolist(), faces)
         hits = defaultdict(set)

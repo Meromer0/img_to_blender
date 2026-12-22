@@ -4,7 +4,7 @@ Take one reference image of a character and modify the rigged base model in Blen
 Early stage: the scripts extract the pose, measure, compare and apply the body proportions, render
 a check image and test for clipping. The skin color is set by hand. `apply_face.py`
 does the face and eye color. `apply_hair.py` builds the hair and head
-accessories, and `apply_clothes.py` the clothes. The pose isn't built yet. Update this file as steps get built and tested.
+accessories, `apply_clothes.py` the clothes, and `apply_pose.py` the pose. Step 6 has no script. Update this file as steps get built and tested.
 
 ## Files
 
@@ -76,7 +76,7 @@ Rules for steps 3 and 4:
 
 ## Tests for each step
 
-In this order. Steps 5 and 6 are planned: correct their row once they've been done.
+In this order. Step 6 is planned: correct its row once it's been done.
 
 | Step | Measure | Look (body covered until dressed) | Clipping |
 |---|---|---|---|
@@ -84,11 +84,11 @@ In this order. Steps 5 and 6 are planned: correct their row once they've been do
 | 2. Face and eyes | Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only head rows may change (they use the nose tip as reference) | `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
 | 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
 | 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
-| 5. Pose | Joint angles against `pose_fixed.json` | `step5_pose.png`, from the image's angle | Body and clothes in the final pose |
+| 5. Pose | Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
 | 6. Details (optional) | Whatever the detail changes, against the image | `step6_details.png` | The new detail against what's under it, in the T-pose and in the final pose |
 
 `scripts/clip_test.py` poses the model (arms down, legs bent), counts faces that go through each other, and writes
-`temp/<name>/clip_<pose>.png` with the body covered. It never saves the `.blend`:
+`temp/<name>/clip_<pose>.png` with the body covered until it's dressed. It never saves the `.blend`:
 
 `blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/clip_test.py -- refs/<name>_ref.jpg`
 
@@ -209,6 +209,21 @@ it for one group at a time, checking each one before the next. Without a group i
 - Clipping counts are never all 0: hidden edges count too (the end of a sleeve inside the dress, the top of the heel inside
   the shoe). What matters is that no skin shows in the images, and that the counts don't grow after a change.
 - The skirt has no physics: with the legs bent it opens stiffly around the thighs.
+
+## Applying the pose
+
+Step 5. Run the pose extraction first if it hasn't been done. Write the turns in `temp/<name>/stance.json` (format in the script's
+docstring), close the copy in Blender and run:
+
+`blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/apply_pose.py -- refs/<name>_ref.jpg`
+
+- **It saves the copy** posed. The rest pose is still the T-pose. Run it again after `apply_clothes.py`, which removes the pose.
+- The pose points give each limb's direction in the picture, and the lean of the torso. Turns and depth aren't in the points: read
+  them from the image (collar, chest and feet for the turns) and adjust them with the check image.
+- It bends the longer leg until both feet are level. If the bend looks too big, tilt the hips a little (`hips`, `tilt`).
+- If a hand goes into the clothes, change the `depth` of that arm: the front view barely changes.
+- An opening in the skirt turns with the hips, so check its place again after posing.
+- The fingers keep the base model's relaxed shape.
 
 ## Pose extraction
 
