@@ -152,6 +152,8 @@ class Shape:
 
 def read_weights(ob):
     """Bone -> (vertex indices, normalized weights)."""
+    if "elbows" in ob.vertex_groups:  # not a bone: apply_pose.py adds it again
+        ob.vertex_groups.remove(ob.vertex_groups["elbows"])
     # The base model's eyes, teeth and tongue have no weights: attach them to the head, or they'd stay behind
     loose = [v.index for v in ob.data.vertices if not any(g.weight > 0 for g in v.groups)]
     if loose:

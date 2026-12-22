@@ -52,6 +52,9 @@ those last two. Update this file as steps get built and tested.
   It shows the reference and the front, side and back, with everything but the head and hands in a flat dark color. It
   never saves the `.blend`. Creases inside the outline don't show, and the reference isn't at the same scale (its
   margins count). Once dressed, also compare from the image's angle. Iterate.
+- **Each step image is the record of that step's final result.** If a step is redone, even after a later one was started
+  (e.g. the user asks for other arms during step 6), render its image again with the new result, and without the details of
+  later steps. Don't touch it otherwise: never render old step images from a model that's further along.
 
 ## The six steps
 
@@ -172,7 +175,11 @@ Blender and run:
   space around the face, so eyes, teeth and skin move together, and it stops if a body vertex would move.
 - `apply_measures.py` refuses a mesh with shape keys: to change the proportions, remove the shape keys first (with the
   mesh going back to `Basis`), then run both again.
-- Lips and mole are painted by nodes in the `Skin` material that read `base_shape`. They won't survive an export: bake
+- `eye_w`, `eye_h` and `smile` shape visible eyes and the mouth. Compare the eye with the image as a fraction of the head height.
+- The base face is already soft and young. Big changes of `nose_size`, `smile`, `eye_h` or `chin_w` pinch the nose, hollow the
+  cheeks and stretch the lower lids, which looks older: keep them small, compare with the key at 0, and add `soft`.
+- For visible eyes use `iris_size` (the upper lid should cover the top of the iris, or she looks startled) and `gaze`.
+- Lips, mole, brows, lashes, navel and the detail of the iris are painted by nodes in the `Skin` material that read `base_shape`. They won't survive an export: bake
   them to a texture first.
 - In the base model an opaque layer hides the irises. With an `iris` color, the script makes its center clear (`Cornea`)
   and adds a `Pupil`.
@@ -191,6 +198,7 @@ and run:
   head bone. Running it again replaces them. Run it again after changing the face or the proportions.
 - **It saves the copy**, and prints how many faces go through the skin and the blindfold: all should be 0. It doesn't test the
   hair against the shoulders when the head turns.
+- For an open forehead raise `hairline`, and add a short lock where the parting ends.
 - `render_check.py` shows every mesh on the armature, and still covers the body.
 
 ## Building the clothes
@@ -205,6 +213,11 @@ it for one group at a time, checking each one before the next. Without a group i
   nearest skin, evened out. Each piece is its own object, and running it again replaces it. Run it again after changing the
   proportions: the values are in meters, so check them first.
 - **It saves the copy**, in the standing pose if there are heels. The rest pose is still the T-pose with flat feet.
+- `outline` cuts a shell along any shape (armholes, fingerless gloves, boot tops), and `loose` with `wrinkles` makes baggy cloth.
+- `taut` stretches a tight top straight across the chest. A collar is a closed `strap` around the neck, with the top's neckline
+  reaching up under it.
+- Belts are `strap` pieces and buckles hang on them (`on`). A loose belt has to follow the thighs a bit (`bones`, `even`), or
+  they push through it when the legs open. With the legs bent 80 degrees it still touches the trousers.
 - Drawings (`paint`) are textures packed in the `.blend`, so they survive an export.
 - Once every group is built it marks the armature as `dressed`, and `render_check.py` stops covering the body.
 - Clipping counts are never all 0: hidden edges count too (the end of a sleeve inside the dress, the top of the heel inside
@@ -223,6 +236,11 @@ docstring), close the copy in Blender and run:
   them from the image (collar, chest and feet for the turns) and adjust them with the check image.
 - It bends the longer leg until both feet are level. If the bend looks too big, tilt the hips a little (`hips`, `tilt`).
 - If a hand goes into the clothes, change the `depth` of that arm: the front view barely changes.
+- **A hand that touches the head**: use `reach`, not `depth`. Zoom into the image first and decide which way the palm faces and
+  where the fingers point, then give the wrist, hand and palm directions. The script solves the elbow and twists the arm so the
+  elbow bends the right way. Add `shrug` for raised arms and check the armpits up close: `roll` on the shoulder shares the twist.
+- `elbows` smooths the crease of sharp elbows with a modifier on the body. It has to be applied or baked before an export.
+- To compare several stances, pose a copy without saving and render them side by side: much faster than applying each one.
 - An opening in the skirt turns with the hips, so check its place again after posing.
 - The fingers keep the base model's relaxed shape until step 6.
 
@@ -234,6 +252,9 @@ the same scripts on the real one. These details have options, all described in t
 | Detail | Values | Run |
 |---|---|---|
 | Fingers and wrists | `fingers`, `roll` and finger rows of `depth`, in `stance.json` | `apply_pose.py` |
+| Iris gradient and highlights, navel and abdomen | `iris_dark` and `navel`, in `face.json` | `apply_face.py` |
+| Fine hair strands in two tones | `streaks`, in `hair.json` | `apply_hair.py` |
+| Folds in tight cloth, stitches | `folds`, and `dash` in a `paint` line, in `clothes.json` | `apply_clothes.py` with the group, then `apply_pose.py` |
 | Wind in the skirt, folds gathered at the slit | `blow` and `gathers` of the skirt, in `clothes.json` | `apply_clothes.py` with the skirt's group, then `apply_pose.py` |
 
 - Check the hand points in the overlay first: the fingers follow them. Turn the wrist before judging the fingers, and share the

@@ -31,11 +31,11 @@ model to `assets/models/<name>.blend`; the original `.blend` is never overwritte
 | Step | What it changes in the model | Script | Values |
 |---|---|---|---|
 | 1. Body proportions and skin color | Limb, torso and head size, shoulder and hip width; skin material (by hand) | `apply_measures.py` | `measures.json` |
-| 2. Face and eyes | Nose, mouth, chin, lips, mole and eye color, in a separate shape key | `apply_face.py` | `face.json` |
+| 2. Face and eyes | Nose, mouth, chin, eye size and color, smile, lips, brows, lashes and mole, in a separate shape key | `apply_face.py` | `face.json` |
 | 3. Hair and head accessories | New geometry that follows the head bone: hair, and optionally a headband and a blindfold | `apply_hair.py` | `hair.json` |
 | 4. Clothes and accessories | New geometry that follows the armature, built in groups. Lace, patterns and trims are painted as textures. High heels also tilt the feet and raise the model | `apply_clothes.py` | `clothes.json` |
 | 5. Pose | The armature's pose, matched to the image: limb directions from the detected joints, turns of the body, head and feet by eye. The rest pose stays a T-pose | `apply_pose.py` | `stance.json` |
-| 6. Details (optional) | Finer versions of parts that were kept simple. So far: fingers and wrists like the image, wind in the skirt and gathered folds | `apply_pose.py`, `apply_clothes.py` | `stance.json`, `clothes.json` |
+| 6. Details (optional) | Finer versions of parts that were kept simple. So far: fingers and wrists like the image, wind and folds in the cloth, stitches, fine hair strands, iris detail and navel | `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `apply_pose.py` | The same files |
 
 The `apply_*.py` scripts save the copy, so close it in Blender first. They all run the same way:
 

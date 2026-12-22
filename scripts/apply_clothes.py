@@ -8,6 +8,12 @@ Meters, in the T-pose. |x| is used for x, so pieces are symmetric. Every piece h
   shell   tight cloth: a copy of the body's surface, with its weights
             z, x       [low, high] limits; "rise": the lower limit goes up by this much per meter of |x|
             offset     distance to the skin; "smooth": rounds of tightening, so it bridges hollows
+            taut       optional {"z": [low, high], "x": [full, zero], "amount": 0 to 1, "center": y}: pulls the front straight
+                       across, e.g. between the breasts, inside |x| < zero
+            outline    optional [[x, z], ...]: keep only what's inside ("view": "top" makes them [x, y], "side" [y, z])
+            loose      optional [[z, offset], ...] from the bottom up, for baggy cloth; "wrinkles": {depth, size: [across, up]}
+            folds      optional [[x, z, x, z, width, height], ...]: folds of the front, along lines. Negative heights sink
+            edge       optional thickness of the border; "fine": times to subdivide, for the wrinkles
   skirt   rows: [[z, half width, half depth], ...] from the waist down; hem: height at the front, side and back;
             folds: count and depth; slit: angle of its front edge, height where it opens, degrees open at the hem,
             degrees of overlap above it; "curve": lower = wide open from the top (0.8)
@@ -16,10 +22,17 @@ Meters, in the T-pose. |x| is used for x, so pieces are symmetric. Every piece h
   sleeve  rows: [[x, radius], ...] (null = follow the arm); pleats: count and depth
   feathers  x and radius of the ring they grow from, count, length [low, high], and angle away from the arm
   shoe    z: height of the top; offset; toe: how far the point goes past the toes; heel: degrees the foot is tilted.
+            heel_r: radius of the heel at the floor and at the top. "loose", "outline" and "edge" work like in a shell
             It also stores the tilted feet as the armature's "standing" pose, which every other pose starts from
+  strap   belt around the hips: path: [[degrees, z, distance to the skin], ...], w: width, thick; "closed": true for a full turn;
+            center: y of its middle; bones: the skin it follows (["spine", "pelvis"]), evened out "even" times;
+            on: name of a strap built before, to move with it
+  buckle  plates on a strap: at: [[degrees, z, tilt], ...], size: [width, height], thick, gap: distance to the skin;
+            frame: optional width of the border, for an open buckle with a prong
+"metal": true makes a piece metallic.
 "paint" draws on the piece's texture, in order: {"fill" or "line": color, "points": [...], "w": line width, "mirror": true,
-"smooth": true, "back": true to draw it on the back of a shell too, "repeat": [first, step, count]}. Points are [x, z] on a shell seen from the front ("view": "top" makes them
-[x, y]), and [degrees, meters above the hem] on a skirt.
+"dash": [on, off] for stitches, "smooth": true, "back": true to draw it on the back of a shell too, "repeat": [first, step, count]}. Points are [x, z] on a shell seen from the front ("view": "top" makes them
+[x, y]), [degrees, meters above the hem] on a skirt, [meters along it, meters from its middle] on a strap and [y, z] on a shoe.
 """
 import json
 import math
@@ -29,12 +42,12 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Vector, noise
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from apply_face import linear
-from apply_hair import grid, join, spline
+from apply_face import fade, linear
+from apply_hair import band, grid, join, spline
 from clip_test import posed, set_pose
 from measure_model import ROOT, X, Y, Z, Model
 
@@ -107,14 +120,21 @@ def paint(name, color, shapes, box):
         closed = "fill" in s or s.get("closed")
         ends = list(zip(p, np.roll(p, -1, axis=0)))[:None if closed else -1]
         near, inside = np.full((h, w), 1e9), np.zeros((h, w), bool)
+        at, start = np.zeros((h, w)), 0
         for a, b in ends:
             d = b - a
             t = np.clip(((gx - a[0]) * d[0] + (gy - a[1]) * d[1]) / max(d @ d, 1e-12), 0, 1)
-            near = np.minimum(near, np.hypot(gx - a[0] - t * d[0], gy - a[1] - t * d[1]))
+            this = np.hypot(gx - a[0] - t * d[0], gy - a[1] - t * d[1])
+            if "dash" in s:
+                at = np.where(this < near, start + t * math.hypot(*d), at)
+                start += math.hypot(*d)
+            near = np.minimum(near, this)
             if "fill" in s and a[1] != b[1]:
                 inside ^= ((a[1] > gy) != (b[1] > gy)) & (gx < a[0] + (gy - a[1]) * d[0] / d[1])
         far = np.where(inside, -near, near) if "fill" in s else near - s["w"] / 2
         cover = np.clip(0.5 - far / px, 0, 1)[..., None]
+        if "dash" in s:
+            cover = cover * (at % sum(s["dash"]) < s["dash"][0])[..., None]
         img[:] = img * (1 - cover) + np.array(linear(s.get("fill") or s["line"])) * cover
 
     for s in shapes:
@@ -146,7 +166,7 @@ def add(body, name, co, faces, weights, p, flat=None, box=None):
         loops = np.empty(len(me.loops), int)
         me.loops.foreach_get("vertex_index", loops)
         me.uv_layers.new(name="UVMap").data.foreach_set("uv", (uv if len(uv) == len(loops) else uv[loops]).astype(np.float32).ravel())
-    me.polygons.foreach_set("use_smooth", [True] * len(faces))
+    me.polygons.foreach_set("use_smooth", [p["type"] != "buckle"] * len(faces))
     mat = bpy.data.materials.get(name)
     if mat:
         bpy.data.materials.remove(mat)
@@ -155,6 +175,7 @@ def add(body, name, co, faces, weights, p, flat=None, box=None):
     bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Base Color"].default_value = mat.diffuse_color = linear(p["color"])
     bsdf.inputs["Roughness"].default_value = p.get("rough", 0.4)
+    bsdf.inputs["Metallic"].default_value = float(p.get("metal", False))
     if flat is not None:
         tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
         tex.image = paint(name, p["color"], p["paint"], box)
@@ -184,16 +205,35 @@ def shell(body, p):
     for v, co in zip(bm.verts, body.co):
         v.co = co
     bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index != body.skin], context="FACES")
+    if "taut" in p:  # the base model has a tiny hole between the breasts: its border would stay behind
+        bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=10)
     cuts = [((0, 0, high), (0, 0, 1))] + [((s * x, 0, 0), (1, 0, 0)) for x in (near, far) if x > 0 for s in (-1, 1)]
+    lines, axes = p.get("outline", []), {"top": (X, Y), "side": (Y, Z)}.get(p.get("view"), (X, Z))
+    mirrored = axes[0] == X
+    for a, b in zip(lines, lines[1:] + lines[:1]):
+        for s in (1, -1) if mirrored and max(a[0], b[0]) > 0 else (1,) if not mirrored else ():
+            point, normal = [0, 0, 0], [0, 0, 0]
+            point[axes[0]], point[axes[1]] = s * a[0], a[1]
+            normal[axes[0]], normal[axes[1]] = s * (b[1] - a[1]), a[0] - b[0]
+            cuts.append((point, normal))
     cuts += [((0, 0, low), (-s * rise, 0, 1)) for s in ((-1, 1) if rise else (1,))]
     for point, normal in cuts:
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=point, plane_no=normal)
 
     def outside(f):
-        x, _, z = f.calc_center_median()
+        middle = f.calc_center_median()
+        x, _, z = middle
+        if lines:
+            u, v = middle[axes[0]], middle[axes[1]]
+            u = abs(u) if mirrored else u
+            if sum((a[1] > v) != (b[1] > v) and u < a[0] + (v - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+                   for a, b in zip(lines, lines[1:] + lines[:1])) % 2 == 0:
+                return True
         return not (near < abs(x) < far and low + rise * abs(x) < z < high)
 
     bmesh.ops.delete(bm, geom=[f for f in bm.faces if outside(f)], context="FACES")
+    for _ in range(p.get("fine", 0)):
+        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True)
     bm.normal_update()
     bm.verts.index_update()
     co, normal = np.array([v.co for v in bm.verts]), np.array([v.normal for v in bm.verts])
@@ -206,12 +246,62 @@ def shell(body, p):
     bm.free()
     if not len(co):
         raise SystemExit("A shell's limits leave no skin")
-    out, edges = co + normal * p["offset"], edges_of(faces)
+    offset = np.interp(co[:, Z], *np.array(p["loose"]).T) if "loose" in p else np.full(len(co), p["offset"])
+    out, edges = co + normal * offset[:, None], edges_of(faces)
     for _ in range(p.get("smooth", 0)):
         new = average(out, edges)
         new[edge] = out[edge]
         depth = ((new - co) * normal).sum(axis=1)
-        out = new + normal * np.maximum(p["offset"] - depth, 0)[:, None]
+        out = new + normal * np.maximum(offset - depth, 0)[:, None]
+    if "taut" in p:
+        q = p["taut"]
+        hips, (bottom, top) = Hips(body, q["center"]), q["z"]
+        pull = q["amount"] * fade(abs(out[:, X]), *q["x"]) * fade(out[:, Z], bottom + 0.03, bottom) * fade(out[:, Z], top - 0.03, top)
+        pull *= (out[:, Y] < q["center"]) & ~edge
+        for rounds in (40, 40, 40, 10, 0):  # smoothing spreads the bunched cloth but lets it sink, so it ends with a pull
+            for _ in range(rounds):
+                out += (average(out, edges) - out) * pull[:, None]
+            for i in np.flatnonzero(pull):
+                x, y, z = out[i]
+                goal = hips.at(math.degrees(math.atan2(x, q["center"] - y)), z, offset[i])
+                if goal[Y] < y:
+                    out[i] += (goal - out[i]) * pull[i]
+    if lines:  # the cut leaves a ragged border
+        sides = {(f[i - 1], f[i]) for f in faces for i in range(len(f))}
+        rim = np.array([e for e in sides if e[::-1] not in sides])
+        for _ in range(20):
+            step, along = average(out, rim) - out, np.zeros_like(out)
+            np.add.at(along, rim[:, 0], out[rim[:, 1]] - out[rim[:, 0]])
+            np.add.at(along, rim[:, 1], out[rim[:, 1]] - out[rim[:, 0]])
+            along /= np.maximum(np.linalg.norm(along, axis=1), 1e-9)[:, None]
+            step -= (step * along).sum(axis=1)[:, None] * along  # sliding along the border would leave the skin's weights behind
+            out[edge] += step[edge]
+    if "folds" in p:  # they fade out before the border, or it would look wavy
+        inner = np.array([np.linalg.norm(co[edge] - q, axis=1).min() for q in co])
+        inner = np.clip((inner - 0.004) / 0.03, 0, 1)
+    for x0, z0, x1, z1, wide, high in p.get("folds", ()):
+        a, d = np.array([x0, z0]), np.array([x1 - x0, z1 - z0])
+        t = ((co[:, [X, Z]] - a) @ d) / (d @ d)
+        far = np.linalg.norm(co[:, [X, Z]] - a - np.clip(t, 0, 1)[:, None] * d, axis=1)
+        out += normal * (high * np.exp(-(far / wide) ** 2) * np.sin(math.pi * np.clip(t, 0.08, 0.92)) ** 0.5
+                         * np.clip(-2 * normal[:, Y], 0, 1) * inner)[:, None]
+    if "wrinkles" in p:
+        (across, up), deep = p["wrinkles"]["size"], p["wrinkles"]["depth"]
+        ridge = np.array([1 - 2 * abs(noise.noise(Vector((x / across, y / across, z / up + 0.9 * (abs(x) - y) / across)))) for x, y, z in co])
+        out += normal * (deep * ridge * offset / offset.max())[:, None]
+    if "loose" in p:  # the inner sides of the legs stop at the middle
+        out[:, X] = np.where(abs(co[:, X]) > 0.001, np.sign(co[:, X]) * np.maximum(out[:, X] * np.sign(co[:, X]), 0.0002), out[:, X])
+    if "edge" in p:
+        count = {}
+        for f in faces:
+            for a, b in zip(f, f[1:] + f[:1]):
+                count.setdefault((min(a, b), max(a, b)), []).append((a, b))
+        rim = [c[0] for c in count.values() if len(c) == 1]
+        used = sorted({v for e in rim for v in e})
+        new = {v: len(out) + i for i, v in enumerate(used)}
+        out = np.concatenate([out, out[used] - normal[used] * p["edge"]])
+        weights = np.concatenate([weights, weights[used]])
+        faces = faces + [(b, a, new[a], new[b]) for a, b in rim]
     return out, faces, weights / weights.sum(axis=1)[:, None]
 
 
@@ -279,6 +369,99 @@ def build_skirt(body, name, p, cols=241, rows=48):
     return add(body, name, co, faces, weights, p, flat, box)
 
 
+class Hips:
+    """The outline of the hips, as cloth pulled tight around them, to hang belts on."""
+    def __init__(self, body, center):
+        self.body, self.center, self.rings = body, np.array([0, center, 0]), {}
+        self.a = np.radians(np.arange(0, 360, 5))
+        self.mask = ~np.isin(body.m.group, [g for g in body.names if g.startswith(("upperarm", "forearm", "hand"))])
+
+    def ring(self, z):
+        if z not in self.rings:
+            d = np.stack([np.sin(self.a), -np.cos(self.a), 0 * self.a], axis=1)
+            self.rings[z] = self.body.reach(self.center + [0, 0, z], [0, 0, 1], d, self.mask)
+        return self.rings[z]
+
+    def at(self, degrees, z, gap):
+        a, low = np.radians(degrees), math.floor(z * 100) / 100
+        r = [np.interp(a, self.a, self.ring(round(k, 2)), period=2 * math.pi) for k in (low, low + 0.01)]
+        r = r[0] + (r[1] - r[0]) * (z - low) * 100 + gap
+        return self.center + np.array([math.sin(a) * r, -math.cos(a) * r, z])
+
+    def out(self, degrees, z):
+        """Direction away from the surface."""
+        n = np.cross(self.at(degrees + 4, z, 0) - self.at(degrees - 4, z, 0), self.at(degrees, z + 0.02, 0) - self.at(degrees, z - 0.02, 0))
+        return n / np.linalg.norm(n)
+
+    def weights(self, co, faces, p):
+        if "on" in p:
+            strap = bpy.data.objects[p["on"]]
+            near = np.array([v.co for v in strap.data.vertices])
+            w = np.zeros((len(near), len(self.body.names)))
+            for v in strap.data.vertices:
+                for g in v.groups:
+                    w[v.index, self.body.names.index(strap.vertex_groups[g.group].name)] = g.weight
+            w = np.array([w[np.linalg.norm(near - q, axis=1).argsort()[:4]].mean(axis=0) for q in co])
+        else:
+            w = self.body.follow(co, p.get("bones", ["spine", "pelvis"]), edges_of(faces), p.get("even", 10))
+        if p["type"] == "buckle":  # plates don't bend
+            n = len(co) // len(p["at"])
+            w = np.repeat([w[i:i + n].mean(axis=0) for i in range(0, len(co), n)], n, axis=0)
+        return w / w.sum(axis=1)[:, None]
+
+
+def build_strap(body, name, p):
+    hips, path = Hips(body, p["center"]), [list(q) for q in p["path"]]
+    if p.get("closed"):  # some points of the next and previous turns keep the seam smooth
+        turn = lambda q, d: [q[0] + d, *q[1:]]
+        n = len(path)
+        line = spline([turn(q, -360) for q in path] + path + [turn(q, 360) for q in path], (3 * n - 1) * 16 + 1)[n * 16:2 * n * 16 + 1]
+    else:
+        line = spline(path, 16 * len(path))
+    center, normal = np.array([hips.at(*q) for q in line]), np.array([hips.out(q[0], q[1]) for q in line])
+    along = np.gradient(center, axis=0)
+    if p.get("closed"):
+        along[[0, -1]] = center[1] - center[-2]
+    step = np.linalg.norm(np.diff(center, axis=0), axis=1)
+    along /= np.linalg.norm(along, axis=1)[:, None]
+    normal -= (normal * along).sum(axis=1)[:, None] * along
+    normal /= np.linalg.norm(normal, axis=1)[:, None]
+    co, faces = band(center, np.cross(normal, along), normal, np.full(len(line), p["w"] / 2), p["thick"])
+    flat = box = None
+    if "paint" in p:
+        s = np.repeat(np.concatenate([[0], np.cumsum(step)]), 4)
+        flat = np.stack([s, np.tile([-1, -0.85, 0.85, 1], len(line)) * p["w"] / 2], axis=1)
+        box = (0, -p["w"] / 2, s[-1], p["w"] / 2)
+    return add(body, name, co, faces, hips.weights(co, faces, p), p, flat, box)
+
+
+def build_buckle(body, name, p):
+    hips, (w, h), t, parts = Hips(body, p["center"]), p["size"], p["thick"], []
+
+    def block(place, loops, caps):
+        """Rectangles [half width, half height, distance out, x of the middle], joined in order."""
+        v = np.array([place(x + sx * a, sy * b, n) for a, b, n, x in loops for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        rows = len(loops)
+        parts.append((v, grid(rows, 4, closed=True) + ([(3, 2, 1, 0), tuple(range(4 * rows - 4, 4 * rows))] if caps else
+                                                      [(4 * rows - 4 + i, 4 * rows - 4 + (i + 1) % 4, (i + 1) % 4, i) for i in range(4)])))
+
+    for degrees, z, tilt in p["at"]:
+        middle, n = hips.at(degrees, z, p["gap"]), hips.out(degrees, z)
+        side = np.cross([0, 0, 1], n)
+        side /= np.linalg.norm(side)
+        up, k = np.cross(n, side), math.radians(tilt)
+        side, up = side * math.cos(k) + up * math.sin(k), up * math.cos(k) - side * math.sin(k)
+        place = lambda x, y, out: middle + side * x + up * y + n * out
+        if "frame" in p:
+            f = p["frame"]
+            block(place, [(w / 2, h / 2, 0, 0), (w / 2 - f * 0.15, h / 2 - f * 0.15, t, 0), (w / 2 - f * 0.85, h / 2 - f * 0.85, t, 0), (w / 2 - f, h / 2 - f, 0, 0)], False)
+            block(place, [(w * 0.3, f * 0.3, t * 0.4, -w * 0.18), (w * 0.3, f * 0.22, t * 1.2, -w * 0.18)], True)
+        else:
+            block(place, [(w / 2, h / 2, 0, 0), (w / 2, h / 2, t * 0.6, 0), (w / 2 - t * 0.5, h / 2 - t * 0.5, t, 0)], True)
+    co, faces = join(parts)
+    return add(body, name, co, faces, hips.weights(co, faces, p), p)
+
+
 def both(co, faces):
     """The right side, added to the left one."""
     return join([(co, faces), (co * [-1, 1, 1], [tuple(reversed(f)) for f in faces])])
@@ -340,7 +523,8 @@ def build_shoe(body, name, p, cols=48):
     left = (body.co[:, X] > 0) & (body.co[:, Z] < 0.1)
     foot = body.co[left]
     back, tip, ball = foot[:, Y].max(), foot[foot[:, Y].argmin()], body.m.joint("toe.l")[Y]
-    leg, faces, leg_w = shell(body, {"z": [-9, p["z"]], "offset": p["offset"], "smooth": 15})
+    leg, faces, leg_w = shell(body, {k: p[k] for k in ("loose", "outline", "view", "edge") if k in p}
+                              | {"z": [-9, p["z"]], "offset": p["offset"], "smooth": p.get("smooth", 15)})
     faces = [f for f in faces if leg[list(f), Y].mean() > ball - 0.01]
     used = np.unique(np.concatenate(faces))
     new = np.full(len(leg), -1)
@@ -382,12 +566,12 @@ def build_shoe(body, name, p, cols=48):
     sole = BVHTree.FromPolygons(now.tolist(), faces)
     floor = now[:, Z].min()
 
-    heel_parts, heel_w = [], []
+    heel_parts, heel_w, (thin, thick) = [], [], p.get("heel_r", (0.007, 0.022))
     for s, side in ((1, "l"), (-1, "r")):
         under = (co[:, X] * s > 0) & (co[:, Y] > back - 0.045) & (co[:, Z] < 0.012)
         top = now[under].mean(axis=0)
         ring = np.stack([np.cos(a), np.sin(a), 0 * a], axis=1)
-        v = np.array([[top[X], top[Y] - 0.012 + 0.012 * (1 - k), floor] + ring * (0.007 + 0.015 * k ** 1.8) for k in np.linspace(0, 1, 14)])
+        v = np.array([[top[X], top[Y] - 0.012 + 0.012 * (1 - k), floor] + ring * (thin + (thick - thin) * k ** 1.8) for k in np.linspace(0, 1, 14)])
         # Each side goes up to the sole and a bit into it. Where there's no sole above, as high as the highest side
         hits = [sole.ray_cast(Vector((*v[-1, i, :2], floor - 0.01)), Vector((0, 0, 1)), top[Z] + 0.04 - floor)[0] for i in range(cols)]
         high = max(h[Z] for h in hits if h)
@@ -400,7 +584,9 @@ def build_shoe(body, name, p, cols=48):
         heel_w.append(w)
     co, faces = join([(co, faces), *heel_parts])
     bm = bmesh.new()
-    ob = add(body, name, co, faces, np.concatenate([weights, *heel_w]), p)
+    flat = co[:, [Y, Z]] if "paint" in p else None
+    box = (*(flat.min(axis=0) - 0.002), *(flat.max(axis=0) + 0.002)) if "paint" in p else None
+    ob = add(body, name, co, faces, np.concatenate([weights, *heel_w]), p, flat, box)
     bm.from_mesh(ob.data)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(ob.data)

@@ -9,8 +9,18 @@ image doesn't tell is read by eye, in degrees, from temp/<name>/stance.json. All
   foot.l, foot.r       {"turn"}
   depth                {bone: degrees}: how much an arm or leg bone points to the viewer (-: away from the viewer).
                        For a finger ("index.r"), it adds up at each of its three joints
-  roll                 {bone: degrees}: twist of a forearm or hand. + brings the thumb to the body
+  roll                 {bone: degrees}: twist of a forearm or hand. + brings the thumb to the body. For a shoulder,
+                       - tips it back, to share the twist of a raised arm (see the printed upper arm twist)
   fingers              "l", "r" or "lr": hands whose fingers follow the pose points. Check those points in the image first
+  shrug                {"l", "r": degrees}: raises the shoulder. A raised arm needs about 20 to 30
+  reach                {"l", "r": {...}}: puts the hand on the head instead of following the pose points. In the head's own axes:
+                       x to the character's left, y to the back, z up, with positions in meters as in the T-pose
+                         wrist   position of the wrist
+                         hand    direction from the wrist to the knuckles
+                         palm    direction the palm faces
+                         curl    degrees toward the palm of the three joints of the fingers; "thumb": the same for the thumb
+                       The elbow goes as close to the image as the arm allows, bending the way an elbow does
+  elbows               rounds of Blender's Corrective Smooth around the elbows (e.g. 30), against the crease of a sharp bend
 "turn" and "tilt": + goes to the viewer's right. "nod": + looks down. Without a "tilt", the chest leans like the image.
 
 It starts from the standing pose (see apply_clothes.py), bends the longer leg until both feet are level, and puts the lowest
@@ -45,8 +55,17 @@ def points(folder):
     return read("pose_keypoints_2d"), hands
 
 
-def pose(arm, stance, p, hands, bend):
-    """Set every bone's rotation. `bend`: extra knee bend in degrees, per side."""
+def matching(d0, n0, d1, n1):
+    """Rotation that takes the direction d0 to d1 and the side n0 to n1 (as close as it can be)."""
+    def axes(d, n):
+        d = d.normalized()
+        n = (n - d * n.dot(d)).normalized()
+        return Matrix((d, n, d.cross(n))).transposed()
+    return (axes(d1, n1) @ axes(d0, n0).transposed()).to_quaternion()
+
+
+def pose(arm, stance, p, hands, bend, report=False):
+    """Set every bone's rotation. `bend`: extra knee bend in degrees, per side. `report`: print the angles of the arms."""
     set_pose(arm, {})
     world = arm.matrix_world.to_quaternion()
     rest = {b.name: world @ b.matrix_local.to_quaternion() for b in arm.data.bones}
@@ -82,14 +101,75 @@ def pose(arm, stance, p, hands, bend):
         put(b, chest)
     put("kneck", chest.slerp(head, 0.5))
     put("head", head)
-    depth = stance.get("depth", {})
+    now = lambda b: arm.matrix_world @ arm.pose.bones[b].head
+    for side, degrees in stance.get("shrug", {}).items():
+        sign = -1 if side == "l" else 1
+        lift = Quaternion(chest @ Vector((0, 1, 0)), math.radians(degrees) * sign) @ chest
+        twist = math.radians(stance.get("roll", {}).get(f"shoulder.{side}", 0))
+        put(f"shoulder.{side}", Quaternion(lift @ Vector((1, 0, 0)), twist) @ lift)
+
+    def reach(side, want):
+        """Shoulder, elbow and wrist for a hand placed on the head."""
+        bone = lambda b: f"{b}.{side}"
+        goal, on_head = now("head") + head @ (Vector(want["wrist"]) - place["head"]), lambda v: head @ Vector(v)
+        upper, fore = (place[bone(b)] - place[bone(a)] for a, b in (("upperarm", "forearm"), ("forearm", "hand")))
+        start, a, b = now(bone("upperarm")), upper.length, fore.length
+        line = goal - start
+        far = min(line.length, 0.995 * (a + b))
+        if far < line.length:
+            report and print(f"The {side} hand is {(line.length - far) * 100:.1f} cm out of reach")
+        line.normalize()
+        along = (far * far + a * a - b * b) / (2 * far)
+        around = Vector((0, 1, 0)).cross(line).normalized() * math.sqrt(max(a * a - along * along, 0))
+        first, second = {"r": (2, 3), "l": (5, 6)}[side]
+        size = (sum((now(f"upperarm.{s}") for s in "lr"), Vector()) / 2 - sum((now(f"thigh.{s}") for s in "lr"), Vector()) / 2).length
+        flat = (p[second] - p[first]) * size / np.linalg.norm(up)
+        elbows = [line * along + Quaternion(line, math.radians(d)) @ around for d in range(0, 360, 2)]
+        elbow = min(elbows, key=lambda e: math.hypot(e.x - flat[0], e.z - flat[1]))
+        wrist = line * far - elbow
+        # In the T-pose the elbow bends forward: twist the arm so it bends toward the wrist
+        hinge0, hinge = upper.cross(Vector((0, -1, 0))), elbow.cross(wrist)
+        whole = matching(upper, hinge0, elbow, hinge)
+        base = turned.get(bone("shoulder"), chest)
+        extra = whole @ ((base @ upper).rotation_difference(elbow) @ base).inverted()
+        extra = (math.degrees(2 * math.atan2(Vector(extra[1:]).dot(elbow.normalized()), extra.w)) + 180) % 360 - 180
+        put(bone("upperarm"), whole)
+        lower = matching(fore, hinge0, wrist, hinge)
+        knuckles = [place[bone(f"{f}1")] - place[bone("hand")] for f in ("index", "middle", "pinky")]
+        palm = knuckles[0].cross(knuckles[2])
+        palm *= -1 if palm.z > 0 else 1
+        direction, facing = on_head(want["hand"]), on_head(want["palm"])
+        hand = matching(knuckles[1], palm, direction, facing)
+        turn, axis = hand @ lower.inverted(), wrist.normalized()
+        twist = math.degrees(2 * math.atan2(Vector(turn[1:]).dot(axis), turn.w))
+        twist = (twist + 180) % 360 - 180
+        put(bone("forearm"), Quaternion(axis, math.radians(twist / 2)) @ lower)
+        put(bone("hand"), hand)
+        bend = math.degrees(axis.angle(hand @ knuckles[1]))
+        report and print(f"Arm .{side}: upper arm twisted {extra:.0f} degrees from the shoulder, elbow bent {math.degrees(elbow.angle(wrist)):.0f} degrees, forearm twisted {twist:.0f}, wrist bent {bend:.0f}")
+        curl = direction.cross(facing).normalized()
+        for finger in FINGERS:
+            total = 0
+            for i, degrees in enumerate(want.get("thumb" if finger == "thumb" else "curl", (0, 0, 0))):
+                total += degrees
+                put(f"{finger}{i + 1}.{side}", Quaternion(curl, math.radians(total)) @ hand)
+
+    depth, reaching = stance.get("depth", {}), stance.get("reach", {})
+    for side, want in reaching.items():
+        reach(side, want)
     for name, (a, b) in LIMBS.items():
         kind, side = name.split(".")
+        if side in reaching and kind in ("upperarm", "forearm"):
+            continue
         foot = about(f"foot.{side}")
         start = {"upperarm": chest, "forearm": turned.get(f"upperarm.{side}"), "thigh": hips.slerp(foot, 0.5), "shin": foot}[kind]
         aim(name, start, p[b] - p[a], depth.get(name, 0) + {"thigh": 1, "shin": -1}.get(kind, 0) * bend[side])
     for side in "rl":
         h = hands[side]
+        for b in ("foot", "toe"):
+            put(f"{b}.{side}", about(f"foot.{side}") @ standing[f"{b}.{side}"])
+        if side in reaching:
+            continue
         aim(f"hand.{side}", turned[f"forearm.{side}"], h[9] - h[0], depth.get(f"hand.{side}", 0))
         for finger, first in FINGERS.items() if side in stance.get("fingers", "") else ():
             start = turned[f"hand.{side}"]
@@ -97,8 +177,24 @@ def pose(arm, stance, p, hands, bend):
                 bone = f"{finger}{i + 1}.{side}"
                 aim(bone, start, h[first + i + 1] - h[first + i], depth.get(f"{finger}.{side}", 0) * (i + 1))
                 start = turned[bone]
-        for b in ("foot", "toe"):
-            put(f"{b}.{side}", about(f"foot.{side}") @ standing[f"{b}.{side}"])
+
+
+def soften_elbows(ob, arm, rounds):
+    """The vertex group stays under 0.5, so the bones still have the highest weight of every vertex."""
+    if "elbows" in ob.modifiers:
+        ob.modifiers.remove(ob.modifiers["elbows"])
+    if "elbows" in ob.vertex_groups:
+        ob.vertex_groups.remove(ob.vertex_groups["elbows"])
+    if not rounds:
+        return
+    group = ob.vertex_groups.new(name="elbows")
+    places = [arm.matrix_world @ arm.data.bones[f"forearm.{s}"].head_local for s in "lr"]
+    for v in ob.data.vertices:
+        far = min((ob.matrix_world @ v.co - q).length for q in places)
+        if far < 0.09:
+            group.add([v.index], 0.45 * min(1, (0.09 - far) / 0.04), "REPLACE")
+    mod = ob.modifiers.new("elbows", "CORRECTIVE_SMOOTH")
+    mod.vertex_group, mod.iterations, mod.factor = group.name, rounds, 1
 
 
 def main():
@@ -115,6 +211,7 @@ def main():
     gap = lambda: joint("toe.l")[2] - joint("toe.r")[2]
 
     # The lower foot belongs to the longer leg: bend that one until both are level
+    soften_elbows(bpy.data.objects["BaseMesh"], arm, stance.get("elbows", 0))
     pose(arm, stance, p, hands, {"l": 0, "r": 0})
     longer, sign = ("r", 1) if gap() > 0 else ("l", -1)
     low, high = 0, 40
@@ -122,6 +219,7 @@ def main():
         middle = (low + high) / 2
         pose(arm, stance, p, hands, {"l": 0, "r": 0, longer: middle})
         low, high = (middle, high) if gap() * sign > 0 else (low, middle)
+    pose(arm, stance, p, hands, {"l": 0, "r": 0, longer: middle}, report=True)
     if abs(gap()) > 0.002:
         raise SystemExit(f"The feet can't be leveled: {gap() * 100:.1f} cm apart")
     meshes = [o for o in arm.children_recursive if o.type == "MESH"]

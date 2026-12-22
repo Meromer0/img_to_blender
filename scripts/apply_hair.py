@@ -6,7 +6,9 @@ Usage (close the copy in Blender first):
 Reads temp/<name>/hair.json. Lengths and heights are fractions of the head height; height 0 is the chin and 1 the top of
 the skull. Angles are degrees around the head: 0 is the front, + the character's left, 180 the back.
   color, under_color   the locks, and the layer below them
+  streaks              optional [darker, lighter]: fine strands of these colors along every lock
   top, half_width, half_depth   outline of the hair
+  hairline             optional: height where the layer below ends over the face (0.56; higher for an open forehead)
   locks                [{"path": [[angle, height], ...], "w": half width}], from root to tip
   fill                 locks from the crown between two angles, for the sides and the back; "tips": lowest and highest tip;
                        "messy": 0 = even locks, 1 = very irregular; "strands": thin loose locks on top
@@ -177,7 +179,7 @@ def under(head, cols=72, rows=20):
     """Layer below the locks, open at the face."""
     angle = np.linspace(-180, 180, cols, endpoint=False)
     opening = np.clip((62 - abs(angle)) / 16, 0, 1)
-    hem = head.down(0.09) + (head.down(0.56) - head.down(0.09)) * opening
+    hem = head.down(0.09) + (head.down(head.p.get("hairline", 0.56)) - head.down(0.09)) * opening
     v = np.concatenate([head.surface(angle, hem * k, -0.006)[0] for k in np.linspace(0.02, 1, rows)])
     return v, grid(rows, cols, closed=True) + [tuple(range(cols))]
 
@@ -217,6 +219,36 @@ def add(name, shape, color, arm, rough=0.5):
     ob.vertex_groups.new(name="head").add(range(len(me.vertices)), 1.0, "REPLACE")
     ob.modifiers.new("Armature", "ARMATURE").object = arm
     return ob
+
+
+def strands(ob, color, streaks, rows=22, cols=10):
+    """Fine strands along the locks: noise stretched from root to tip, different in every lock."""
+    me = ob.data
+    i = np.arange(len(me.vertices))
+    n = i // (rows * cols)
+    across = abs(2 * (i % cols) / cols - 1)
+    along = (i % (rows * cols)) // cols / (rows - 1)
+    me.attributes.new("strand", "FLOAT_VECTOR", "POINT").data.foreach_set(
+        "vector", np.stack([across * 7, along * 1.2, n * 3.7], axis=1).astype(np.float32).ravel())
+    nodes, links = me.materials[0].node_tree.nodes, me.materials[0].node_tree.links
+    for old in [q for q in nodes if q.name.startswith("strand_")]:
+        nodes.remove(old)
+    where, noise, ramp, bump = (nodes.new(f"ShaderNode{k}") for k in ("Attribute", "TexNoise", "ValToRGB", "Bump"))
+    for q in (where, noise, ramp, bump):
+        q.name = "strand_" + q.name
+    where.attribute_name = "strand"
+    noise.inputs["Scale"].default_value = 1.6
+    points = ramp.color_ramp.elements
+    points[0].position, points[0].color = 0.32, linear(streaks[0])
+    points[1].position, points[1].color = 0.70, linear(streaks[1])
+    points.new(0.5).color = linear(color)
+    bump.inputs["Strength"].default_value, bump.inputs["Distance"].default_value = 0.35, 0.002
+    bsdf = next(q for q in nodes if q.type == "BSDF_PRINCIPLED")
+    links.new(where.outputs["Vector"], noise.inputs["Vector"])
+    links.new(noise.outputs[0], ramp.inputs[0])
+    links.new(noise.outputs[0], bump.inputs["Height"])
+    links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
 
 def main():
@@ -268,7 +300,9 @@ def main():
     if "headband" in p:
         shapes["Headband"] = headband(head, p["headband"]), p["headband"]["color"]
     for piece, (shape, color) in shapes.items():
-        add(piece, shape, color, arm)
+        ob = add(piece, shape, color, arm)
+        if piece == "Hair" and "streaks" in p:
+            strands(ob, color, p["streaks"])
         print(f"{piece}: {len(shape[0])} vertices, height {(shape[0][:, Z].min() - head.chin) / head.size:.2f} to "
               f"{(shape[0][:, Z].max() - head.chin) / head.size:.2f}, width {np.ptp(shape[0][:, X]) / head.size:.2f}, "
               f"depth {np.ptp(shape[0][:, Y]) / head.size:.2f}")
