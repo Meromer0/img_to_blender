@@ -1,0 +1,250 @@
+"""Reshape a character's copy of the base model to its measures: mesh and armature together. Saves the copy.
+
+Usage (close the copy in Blender first):
+  blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/apply_measures.py -- refs/<name>_ref.jpg
+
+Each bone gets a simple map (stretch along the bone, scale its cross-section) and the skin weights blend them, the same
+way the rig bends the mesh. Factors are then adjusted until measure_model.py reads the targets of compare_measures.py.
+The original shape is kept in the file, so it can be run again after changing measures.json.
+Not supported: hips_height. hips_* only guides the pelvis: the hips' outline mostly comes from the thighs.
+"""
+import json
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compare_measures
+from measure_model import ARM, X, Y, Z, Model, measure
+
+ROUNDS = 12
+GAP = 0.004  # meters kept between each inner thigh and the middle
+OFFSETS = {"torso_length", "waist_height", "bust_height", "chin_to_shoulders"}
+FIXED = {"hips_w", "hips_d", "hips_height"}
+
+
+def smooth(x, nodes):
+    """Interpolate {position: value} with no corners at the nodes."""
+    xs = np.array(sorted(nodes))
+    ys = np.array([nodes[k] for k in xs])
+    i = np.clip(np.searchsorted(xs, x) - 1, 0, len(xs) - 2)
+    t = np.clip((x - xs[i]) / (xs[i + 1] - xs[i]), 0, 1)
+    return ys[i] + (ys[i + 1] - ys[i]) * t * t * (3 - 2 * t)
+
+
+class Shape:
+    """The base shape and how to deform it. p: factors (1 = base), or meters for the OFFSETS rows."""
+
+    def __init__(self, model, weights, base, leg):
+        self.m, self.w, self.base, self.leg = model, weights, base, leg
+        self.co, self.j = model.co.copy(), dict(model.joints)
+        # Depth center of the trunk. It starts at the hip joints so the pelvis and the thighs scale around the same line
+        spine = [self.j[b] for b in ("thigh.r", "spine.1", "spine.2", "spine.3", "spine.4", "kneck", "head")]
+        spine = sorted((p for p in spine if p[Z] >= spine[0][Z]), key=lambda p: p[Z])
+        self.spine_z, self.spine_y = [p[Z] for p in spine], [p[Y] for p in spine]
+
+    def trunk(self, v, p):
+        hip, sh = self.j["thigh.r"][Z], self.j["upperarm.r"][Z]
+        head, neck = self.j["head"][Z], (self.j["kneck"][Z] + self.j["head"][Z]) / 2
+        at = lambda row: hip + self.base[row] * self.leg
+        z = v[:, Z]
+        w = smooth(z, {at("hips_height"): p["hips_w"], hip: p["hips_w"], at("waist_height"): p["waist_w"],
+                       at("bust_height"): p["bust_w"], sh: p["shoulder_joints_w"], neck: p["neck_w"]})
+        d = smooth(z, {at("hips_height"): p["hips_d"], hip: p["hips_d"], at("waist_height"): p["waist_d"],
+                       at("bust_height"): p["bust_d"], sh: (p["bust_d"] + p["neck_d"]) / 2, neck: p["neck_d"]})
+        dz = smooth(z, {hip: 0, at("waist_height"): p["waist_height"], at("bust_height"): p["bust_height"],
+                        sh: p["torso_length"], head: p["torso_length"] + p["chin_to_shoulders"]})
+        cy = np.interp(z, self.spine_z, self.spine_y)
+        return np.stack([v[:, X] * w, cy + (v[:, Y] - cy) * d, z + dz], axis=1)
+
+    def limb(self, v, a, b, new_a, stretch, wide, deep, shift=None):
+        """Bone from joint a to joint b, moved to new_a. wide/deep: {position along the bone, 0-1: factor}."""
+        length = np.linalg.norm(b - a)
+        axis = (b - a) / length
+        deep_axis = np.array([0, 1.0, 0]) - axis[Y] * axis
+        deep_axis /= np.linalg.norm(deep_axis)
+        wide_axis = np.cross(axis, deep_axis)
+        r = v - a
+        t = r @ axis / length
+        along = np.where(t < 0, t, np.where(t > 1, t - 1 + stretch, t * stretch)) * length
+        out = (new_a + along[:, None] * axis + (r @ wide_axis * smooth(t, wide))[:, None] * wide_axis
+               + (r @ deep_axis * smooth(t, deep))[:, None] * deep_axis)
+        if shift:
+            out[:, X] += smooth(t, shift)
+        return out
+
+    def maps(self, p, skin=True):
+        """Bone name -> function that moves points (n, 3). skin=False for the bones themselves: no thigh shift."""
+        j, out = self.j, {}
+        one = lambda v: v[None, :]
+        trunk = lambda v: self.trunk(v, p)
+        for side in ("r", "l"):
+            sh, el, wr = j[f"upperarm.{side}"], j[f"forearm.{side}"], j[f"hand.{side}"]
+            hip, kn, an = j[f"thigh.{side}"], j[f"shin.{side}"], j[f"foot.{side}"]
+            sh2 = trunk(one(sh))[0]
+            el2 = sh2 + (el - sh) * p["upper_arm_length"]
+            wr2 = el2 + (wr - el) * p["forearm_length"]
+            hip2 = hip * [p["hip_joints_w"], 1, 1]
+            kn2 = hip2 + (kn - hip) * p["thigh_length"]
+            an2 = kn2 + (an - kn) * p["shin_length"]
+            nodes = lambda *rows: tuple({t: (p[r + s] if isinstance(r, str) else r) for t, r in rows} for s in ("_w", "_d"))
+            upper_arm = nodes((0, 1.0), (0.5, "upper_arm"), (1, "elbow"))
+            forearm = nodes((0, "elbow"), (0.25, "forearm"), (0.97, "wrist"))
+            thigh = nodes((0, "hips"), (0.25, "upper_thigh"), (0.5, "mid_thigh"), (1, "knee"))
+            shin = nodes((0, "knee"), (0.3, "calf"), (0.9, "ankle"))
+            shift = self.thigh_shift(side, hip, kn, hip2, thigh[0])
+
+            def bind(*args):
+                return lambda v: self.limb(v, *args)
+            out[f"upperarm.{side}"] = bind(sh, el, sh2, p["upper_arm_length"], *upper_arm)
+            out[f"forearm.{side}"] = bind(el, wr, el2, p["forearm_length"], *forearm)
+            out[f"thigh.{side}"] = bind(hip, kn, hip2, p["thigh_length"], *thigh, shift if skin else None)
+            out[f"shin.{side}"] = bind(kn, an, kn2, p["shin_length"], *shin)
+            for b in ARM - {"upperarm", "forearm"}:
+                out[f"{b}.{side}"] = lambda v, a=wr, b=wr2: b + (v - a) * p["hand_length"]
+            for b in ("foot", "toe"):
+                out[f"{b}.{side}"] = lambda v, a=an, b=an2: b + (v - a) * [1, p["foot_length"], 1]
+        head, head2 = j["head"], trunk(one(j["head"]))[0]
+        out["head"] = lambda v: head2 + (v - head) * [p["head_w"], p["head_d"], p["head_height"]]
+        for b in j:
+            out.setdefault(b, trunk)
+        return out
+
+    def thigh_shift(self, side, hip, kn, hip2, wide):
+        """Widening a thigh around its bone would push it through the other one: move the excess outward."""
+        sign = -1 if side == "r" else 1
+        if not hasattr(self, "inner"):
+            self.inner = {}
+        if side not in self.inner:
+            mask = self.m.group == f"thigh.{side}"
+            self.inner[side] = {}
+            for t in (0.2, 0.3, 0.4, 0.5, 0.65, 0.8):
+                point = hip + (kn - hip) * t
+                cut = self.m_base_section(point, kn - hip, mask)
+                self.inner[side][t] = point[X] * sign, (cut[:, X] * sign).min()
+        need, fade = 0.0, {0: 1.0, 1: 0.0}  # one gradual push along the thigh: abrupt changes leave a crease
+        for t, (axis_x, inner) in self.inner[side].items():
+            new_axis = axis_x + (hip2[X] - hip[X]) * sign
+            new_inner = new_axis + (inner - axis_x) * float(smooth(np.array([t]), wide)[0])
+            need = max(need, (min(GAP, max(inner, 0)) - new_inner) / float(smooth(np.array([t]), fade)[0]))
+        return {t: sign * need * f for t, f in fade.items()}
+
+    def m_base_section(self, point, axis, mask):
+        current, self.m.co = self.m.co, self.co
+        cut = self.m.section(point, axis, mask)
+        self.m.co = current
+        return cut
+
+    def deform(self, p):
+        """(vertices, bone name -> function that moves its head and tail)."""
+        maps = self.maps(p)
+        co = np.zeros_like(self.co)
+        for b, (index, weight) in self.w.items():
+            co[index] += maps[b](self.co[index]) * weight[:, None]
+        # Keep the soles on the same floor
+        dz = self.co[:, Z].min() - co[:, Z].min()
+        co[:, Z] += dz
+        bones = self.maps(p, skin=False)
+        return co, {b: (lambda v, f=f: f(np.asarray(v)[None, :])[0] + [0, 0, dz]) for b, f in bones.items()}
+
+
+def read_weights(ob):
+    """Bone -> (vertex indices, normalized weights)."""
+    # The base model's eyes, teeth and tongue have no weights: attach them to the head, or they'd stay behind
+    loose = [v.index for v in ob.data.vertices if not any(g.weight > 0 for g in v.groups)]
+    if loose:
+        ob.vertex_groups["head"].add(loose, 1.0, "REPLACE")
+        print(f"Attached {len(loose)} vertices without weights to the head bone")
+    names = [g.name for g in ob.vertex_groups]
+    out = {}
+    for v in ob.data.vertices:
+        total = sum(g.weight for g in v.groups)
+        for g in v.groups:
+            if g.weight > 0:
+                out.setdefault(names[g.group], []).append((v.index, g.weight / total))
+    return {b: (np.array([i for i, _ in v]), np.array([x for _, x in v])) for b, v in out.items()}
+
+def restore_base(ob, arm):
+    """Save the original shape in the file the first time; bring it back on later runs."""
+    me = ob.data
+    if "base_shape" not in me.attributes:
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        me.attributes.new("base_shape", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", co)
+        arm.data["base_bones"] = json.dumps({b.name: [*b.head_local, *b.tail_local] for b in arm.data.bones})
+        return
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.attributes["base_shape"].data.foreach_get("vector", co)
+    me.vertices.foreach_set("co", co)
+    me.update()
+    bones = json.loads(arm.data["base_bones"])
+    move_bones(arm, {b: (v[:3], v[3:]) for b, v in bones.items()})
+
+
+def move_bones(arm, ends):
+    """ends: bone name -> (head, tail) in armature space."""
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    for b in arm.data.edit_bones:
+        roll = b.roll
+        b.head, b.tail = ends[b.name]
+        b.roll = roll
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def main():
+    path = Path(bpy.data.filepath)
+    if not bpy.app.background or "--" not in sys.argv:
+        raise SystemExit(__doc__)
+    image = sys.argv[sys.argv.index("--") + 1]
+    name = Path(image).stem.removesuffix("_ref")
+    if path.name != f"{name}.blend" or path.parent.name != "models":
+        raise SystemExit(f"Open assets/models/{name}.blend, not {path}")
+
+    _, target = compare_measures.load(image)
+    target = {row: value for row, (value, _) in target.items()}
+    ob, arm = bpy.data.objects["BaseMesh"], bpy.data.objects["armature"]
+    if ob.data.shape_keys:
+        raise SystemExit("The mesh has shape keys: they would keep the old proportions. Not supported yet")
+    restore_base(ob, arm)
+
+    weights = read_weights(ob)
+    model = Model()
+    base = measure(model)
+    j = model.joint
+    leg = np.linalg.norm(j("shin.r") - j("thigh.r")) + np.linalg.norm(j("foot.r") - j("shin.r"))
+    shape = Shape(model, weights, base, leg)
+    p = {r: (target[r] - base[r]) * leg if r in OFFSETS else target[r] / base[r] for r in base}
+
+    for _ in range(ROUNDS):
+        model.co, move = shape.deform(p)
+        model.joints = {b: move[b](v) for b, v in shape.j.items()}
+        got = measure(model)
+        for r in set(p) - FIXED:
+            if r in OFFSETS:
+                p[r] += 0.7 * (target[r] - got[r]) * leg
+            else:
+                p[r] *= (target[r] / got[r]) ** 0.7
+
+    print(f"\n{'row':20}{'base':>8}{'target':>8}{'result':>8}")
+    for r in base:
+        off = abs(got[r] - target[r]) > 0.03 * abs(target[r])
+        print(f"{r:20}{base[r]:8.3f}{target[r]:8.3f}{got[r]:8.3f}{'  <-- off by more than 3%' if off else ''}")
+    crossed = (np.sign(shape.co[:, X]) * model.co[:, X] < -0.001) & (abs(shape.co[:, X]) > 0.001)
+    print(f"Vertices that crossed to the other side: {crossed.sum()}")
+
+    inverse = np.array(ob.matrix_world.inverted())
+    ob.data.vertices.foreach_set("co", (model.co @ inverse[:3, :3].T + inverse[:3, 3]).astype(np.float32).ravel())
+    ob.data.update()
+    to_arm, to_world = arm.matrix_world.inverted(), arm.matrix_world.copy()
+    vec = type(to_arm.translation)
+    move_bones(arm, {b.name: [to_arm @ vec(move[b.name](to_world @ end)) for end in (b.head_local, b.tail_local)]
+                     for b in arm.data.bones})
+    bpy.ops.wm.save_mainfile()
+    print(f"Saved {path}")
+
+
+if __name__ == "__main__":
+    main()

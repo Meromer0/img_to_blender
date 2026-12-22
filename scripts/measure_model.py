@@ -42,9 +42,10 @@ class Model:
         edges = np.empty(len(me.edges) * 2, int)
         me.edges.foreach_get("vertices", edges)
         self.edges = edges.reshape(-1, 2)
+        self.joints = {b.name: np.array(self.arm.matrix_world @ b.head_local) for b in self.arm.data.bones}
 
     def joint(self, bone):
-        return np.array(self.arm.matrix_world @ self.arm.data.bones[bone].head_local)
+        return self.joints[bone]
 
     def section(self, point, axis, mask):
         """Points where the plane through `point`, perpendicular to `axis`, cuts the masked part of the mesh."""

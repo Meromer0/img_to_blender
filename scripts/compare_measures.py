@@ -5,7 +5,8 @@ Reads base_measures.json (ratios to the leg length, see measure_model.py) and te
 
   {"<row>": {"px": 40, "status": "visible" | "estimated" | "unknown", "note": "..."}}
 
-px: pixels of the original image, null = no data. Bone lengths and joint widths come from temp/<name>/pose_fixed.json
+px: pixels of the original image, null = no data. Optional "change": the value agreed with the user when it differs from
+the reading, relative to the base model (-0.1 = 10% smaller, 0 = keep the base's); it wins over px. Bone lengths and joint widths come from temp/<name>/pose_fixed.json
 (or pose.json) unless the sheet gives them. A missing depth (*_d) follows its width; anything else keeps the base's value.
 """
 import json
@@ -42,7 +43,9 @@ def targets(base, sheet, pose):
     for row, base_value in base.items():
         entry = sheet.get(row, {})
         width = row[:-1] + "w"
-        if entry.get("px") is not None:
+        if entry.get("change") is not None:
+            out[row] = base_value * (1 + entry["change"]), "agreed"
+        elif entry.get("px") is not None:
             out[row] = entry["px"] / leg, entry["status"]
         elif row in pose:
             out[row] = pose[row] / leg, "pose"
@@ -69,16 +72,21 @@ def warnings(v):
     return out
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    folder = ROOT / "temp" / Path(sys.argv[1]).stem.removesuffix("_ref")
+def load(image):
+    """(base ratios, {row: (target ratio, source)}) for a reference image."""
+    folder = ROOT / "temp" / Path(image).stem.removesuffix("_ref")
     base = json.loads((ROOT / "base_measures.json").read_text(encoding="utf-8"))
     sheet = json.loads((folder / "measures.json").read_text(encoding="utf-8"))
     bad = [r for r, e in sheet.items() if r not in base or e.get("status") not in STATUS]
     if bad:
         sys.exit(f"Unknown row or status in measures.json: {bad}")
-    result = targets(base, sheet, pose_rows(folder))
+    return base, targets(base, sheet, pose_rows(folder))
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    base, result = load(sys.argv[1])
     print(f"{'row':20}{'base':>8}{'target':>8}{'change':>8}  source")
     for row, (value, source) in result.items():
         print(f"{row:20}{base[row]:8.3f}{value:8.3f}{value / base[row] - 1:+8.0%}  {source}")
