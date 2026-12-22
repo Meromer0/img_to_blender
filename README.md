@@ -35,7 +35,7 @@ model to `assets/models/<name>.blend`; the original `.blend` is never overwritte
 | 3. Hair and head accessories | New geometry that follows the head bone: hair, and optionally a headband and a blindfold | `apply_hair.py` | `hair.json` |
 | 4. Clothes and accessories | New geometry that follows the armature, built in groups. Lace, patterns and trims are painted as textures. High heels also tilt the feet and raise the model | `apply_clothes.py` | `clothes.json` |
 | 5. Pose | The armature's pose, matched to the image: limb directions from the detected joints, turns of the body, head and feet by eye. The rest pose stays a T-pose | `apply_pose.py` | `stance.json` |
-| 6. Details (optional) | Finer versions of parts that were kept simple, such as painted lace | None yet | |
+| 6. Details (optional) | Finer versions of parts that were kept simple. So far: fingers and wrists like the image, wind in the skirt and gathered folds | `apply_pose.py`, `apply_clothes.py` | `stance.json`, `clothes.json` |
 
 The `apply_*.py` scripts save the copy, so close it in Blender first. They all run the same way:
 

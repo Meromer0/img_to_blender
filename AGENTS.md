@@ -4,7 +4,8 @@ Take one reference image of a character and modify the rigged base model in Blen
 Early stage: the scripts extract the pose, measure, compare and apply the body proportions, render
 a check image and test for clipping. The skin color is set by hand. `apply_face.py`
 does the face and eye color. `apply_hair.py` builds the hair and head
-accessories, `apply_clothes.py` the clothes, and `apply_pose.py` the pose. Step 6 has no script. Update this file as steps get built and tested.
+accessories, `apply_clothes.py` the clothes, and `apply_pose.py` the pose. Step 6 adds options to
+those last two. Update this file as steps get built and tested.
 
 ## Files
 
@@ -76,7 +77,7 @@ Rules for steps 3 and 4:
 
 ## Tests for each step
 
-In this order. Step 6 is planned: correct its row once it's been done.
+In this order.
 
 | Step | Measure | Look (body covered until dressed) | Clipping |
 |---|---|---|---|
@@ -85,7 +86,7 @@ In this order. Step 6 is planned: correct its row once it's been done.
 | 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
 | 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
 | 5. Pose | Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
-| 6. Details (optional) | Whatever the detail changes, against the image | `step6_details.png` | The new detail against what's under it, in the T-pose and in the final pose |
+| 6. Details (optional) | Tables printed by the script that was run again; every other mesh unchanged | `step6_details.png`. Also close-ups of each detail, e.g. both hands and the skirt, from two angles (by hand: no script yet) | `clip_test.py`: compare every pose with the counts from before. In `final_pose`, hands and cuffs against the skirt still 0 |
 
 `scripts/clip_test.py` poses the model (arms down, legs bent), counts faces that go through each other, and writes
 `temp/<name>/clip_<pose>.png` with the body covered until it's dressed. It never saves the `.blend`:
@@ -223,7 +224,22 @@ docstring), close the copy in Blender and run:
 - It bends the longer leg until both feet are level. If the bend looks too big, tilt the hips a little (`hips`, `tilt`).
 - If a hand goes into the clothes, change the `depth` of that arm: the front view barely changes.
 - An opening in the skirt turns with the hips, so check its place again after posing.
-- The fingers keep the base model's relaxed shape.
+- The fingers keep the base model's relaxed shape until step 6.
+
+## Adding details
+
+Step 6. Ask which parts first. Try the values on a copy of the model named `models/<name>.blend` outside the project, then run
+the same scripts on the real one. These details have options, all described in the scripts' docstrings:
+
+| Detail | Values | Run |
+|---|---|---|
+| Fingers and wrists | `fingers`, `roll` and finger rows of `depth`, in `stance.json` | `apply_pose.py` |
+| Wind in the skirt, folds gathered at the slit | `blow` and `gathers` of the skirt, in `clothes.json` | `apply_clothes.py` with the skirt's group, then `apply_pose.py` |
+
+- Check the hand points in the overlay first: the fingers follow them. Turn the wrist before judging the fingers, and share the
+  turn between `forearm` and `hand` so the wrist doesn't pinch.
+- Wind is part of the skirt's shape, not physics: it stays in every pose. It can push the cloth into a hand, so fix that with
+  the arm's or the thumb's `depth`.
 
 ## Pose extraction
 

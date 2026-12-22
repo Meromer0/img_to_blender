@@ -7,7 +7,10 @@ The directions of the arms, hands, legs and torso come from pose_fixed.json (or 
 image doesn't tell is read by eye, in degrees, from temp/<name>/stance.json. All rows are optional:
   hips, chest, head    {"turn", "tilt", "nod"}, measured from facing the viewer, not from the part below
   foot.l, foot.r       {"turn"}
-  depth                {bone: degrees}: how much an arm or leg bone points to the viewer (-: away from the viewer)
+  depth                {bone: degrees}: how much an arm or leg bone points to the viewer (-: away from the viewer).
+                       For a finger ("index.r"), it adds up at each of its three joints
+  roll                 {bone: degrees}: twist of a forearm or hand. + brings the thumb to the body
+  fingers              "l", "r" or "lr": hands whose fingers follow the pose points. Check those points in the image first
 "turn" and "tilt": + goes to the viewer's right. "nod": + looks down. Without a "tilt", the chest leans like the image.
 
 It starts from the standing pose (see apply_clothes.py), bends the longer leg until both feet are level, and puts the lowest
@@ -20,7 +23,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clip_test import posed, set_pose
@@ -29,16 +32,17 @@ from measure_model import ROOT
 # Bone -> (pose points at its start and end), parents first
 LIMBS = {"upperarm.r": (2, 3), "forearm.r": (3, 4), "upperarm.l": (5, 6), "forearm.l": (6, 7),
          "thigh.r": (8, 9), "shin.r": (9, 10), "thigh.l": (11, 12), "shin.l": (12, 13)}
+FINGERS = {"thumb": 1, "index": 5, "middle": 9, "ring": 13, "pinky": 17}  # hand point where each one starts
 NEXT = {"upperarm": "forearm", "forearm": "hand", "thigh": "shin", "shin": "foot"}
 
 
 def points(folder):
-    """Pose points as (x, up) in pixels, and the direction of each hand."""
+    """Pose points as (x, up) in pixels, and those of each hand."""
     path = next(p for p in (folder / "pose_fixed.json", folder / "pose.json") if p.is_file())
     person = json.loads(path.read_text(encoding="utf-8"))[0]["people"][0]
     read = lambda k: np.array(person[k]).reshape(-1, 3)[:, :2] * [1, -1]
     hands = {s: read(f"hand_{side}_keypoints_2d") for s, side in (("r", "right"), ("l", "left"))}
-    return read("pose_keypoints_2d"), {s: h[9] - h[0] for s, h in hands.items()}
+    return read("pose_keypoints_2d"), hands
 
 
 def pose(arm, stance, p, hands, bend):
@@ -67,7 +71,8 @@ def pose(arm, stance, p, hands, bend):
         now = place[f"{NEXT[kind]}.{side}"] - place[name] if kind in NEXT else rest[name] @ Vector((0, 1, 0))
         flat, depth = flat / np.linalg.norm(flat), math.radians(depth)
         goal = Vector((flat[0] * math.cos(depth), -math.sin(depth), flat[1] * math.cos(depth)))
-        put(name, (start @ now).rotation_difference(goal) @ start)
+        roll = math.radians(stance.get("roll", {}).get(name, 0)) * (1 if side == "l" else -1)
+        put(name, Quaternion(goal, roll) @ (start @ now).rotation_difference(goal) @ start)
 
     up = (p[2] + p[5]) / 2 - (p[8] + p[11]) / 2
     hips, chest, head = about("hips"), about("chest", math.degrees(math.atan2(*up))), about("head")
@@ -84,7 +89,14 @@ def pose(arm, stance, p, hands, bend):
         start = {"upperarm": chest, "forearm": turned.get(f"upperarm.{side}"), "thigh": hips.slerp(foot, 0.5), "shin": foot}[kind]
         aim(name, start, p[b] - p[a], depth.get(name, 0) + {"thigh": 1, "shin": -1}.get(kind, 0) * bend[side])
     for side in "rl":
-        aim(f"hand.{side}", turned[f"forearm.{side}"], hands[side], depth.get(f"hand.{side}", 0))
+        h = hands[side]
+        aim(f"hand.{side}", turned[f"forearm.{side}"], h[9] - h[0], depth.get(f"hand.{side}", 0))
+        for finger, first in FINGERS.items() if side in stance.get("fingers", "") else ():
+            start = turned[f"hand.{side}"]
+            for i in range(3):
+                bone = f"{finger}{i + 1}.{side}"
+                aim(bone, start, h[first + i + 1] - h[first + i], depth.get(f"{finger}.{side}", 0) * (i + 1))
+                start = turned[bone]
         for b in ("foot", "toe"):
             put(f"{b}.{side}", about(f"foot.{side}") @ standing[f"{b}.{side}"])
 

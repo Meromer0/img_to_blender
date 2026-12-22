@@ -11,6 +11,8 @@ Meters, in the T-pose. |x| is used for x, so pieces are symmetric. Every piece h
   skirt   rows: [[z, half width, half depth], ...] from the waist down; hem: height at the front, side and back;
             folds: count and depth; slit: angle of its front edge, height where it opens, degrees open at the hem,
             degrees of overlap above it; "curve": lower = wide open from the top (0.8)
+            blow: optional [[angle, width in degrees, up, out], ...]: where the wind lifts the hem and pushes it out
+            gathers: optional folds fanning out from a point next to the slit: its height "z", count, depth and reach
   sleeve  rows: [[x, radius], ...] (null = follow the arm); pleats: count and depth
   feathers  x and radius of the ring they grow from, count, length [low, high], and angle away from the arm
   shoe    z: height of the top; offset; toe: how far the point goes past the toes; heel: degrees the foot is tilted.
@@ -249,13 +251,23 @@ def build_skirt(body, name, p, cols=241, rows=48):
         angle = slit["angle"] + u * (360 - opening + lap)
         a = np.radians(angle)
         hem = np.where(np.cos(a) > 0, front, back) * np.cos(a) ** 2 + side * np.sin(a) ** 2
+        z = calm = top + (hem - top) * k
+        blown = np.zeros(cols)
+        for at, wide, up, out in p.get("blow", ()):
+            bump = np.exp(-(((angle - at + 180) % 360 - 180) / wide) ** 2)
+            hem, blown = hem + up * bump, blown + out * bump
         z = top + (hem - top) * k
         d = np.stack([np.sin(a), -np.cos(a), np.zeros(cols)], axis=1)
-        half = np.array([np.interp(z, table[:, 0], table[:, i]) for i in (1, 2)])
+        half = np.array([np.interp(calm, table[:, 0], table[:, i]) for i in (1, 2)])
         r = 1 / np.hypot(d[:, 0] / half[0], d[:, 1] / half[1])
         gather = 1 + 0.8 * np.exp(-((u - 1) / 0.12) ** 2)  # deeper folds next to the slit
         wave = np.sin(count * a + 0.9 * np.sin(2 * a + 1)) + 0.4 * np.sin((2 * count + 1) * a + 2)
-        r = r + depth * k ** 1.3 * gather * wave
+        r = r + depth * k ** 1.3 * gather * wave + blown * k ** 2
+        if "gathers" in p:
+            g = p["gathers"]
+            across, down = np.radians((angle - slit["angle"] + 180) % 360 - 180) * r, g["z"] - z
+            far = np.hypot(across, down)
+            r = r + g["depth"] * np.clip(down / 0.06, 0, 1) * np.exp(-far / g["reach"]) * (1 + np.sin(2 * g["count"] * np.arctan2(across, down)))
         center = np.array([0, p["center"], 0])
         ring = body.reach(center + [0, 0, z0], [0, 0, 1], d, torso) if z0 > slit["top"] - 0.08 else np.zeros(cols)
         r = np.maximum(r, ring + 0.006) + 0.003 * (1 - 2 * u)  # the front edge lies over the other one
