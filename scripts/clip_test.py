@@ -8,6 +8,7 @@ With an image it also writes temp/<name>/clip_<pose>.png, with the body covered 
 Run it on the base model too: some contact is normal (e.g. behind a bent knee), so what matters is what the changes added.
 Only faces that are more than FAR apart in the T-pose count, to leave out the folds of the skin at the joints.
 """
+import json
 import math
 import sys
 from collections import defaultdict
@@ -32,8 +33,10 @@ POSES = {
 
 
 def set_pose(arm, pose):
+    """Pose the armature, starting from the T-pose or, if the shoes change how it stands, from its "standing" pose."""
+    standing = json.loads(arm.get("standing", "{}"))
     for b in arm.pose.bones:
-        b.matrix_basis = Matrix()
+        b.matrix_basis = Matrix(standing.get(b.name, Matrix()))
     bpy.context.view_layer.update()
     to_arm = arm.matrix_world.to_3x3().normalized().inverted().to_4x4()
     for bone, (axis, degrees) in pose.items():
@@ -85,6 +88,13 @@ def main():
         for pair, found in sorted(hits.items(), key=lambda h: -len(h[1])):
             size = np.ptp(np.array([co[list(faces[i])].mean(axis=0) for i in found]), axis=0).max()
             print(f"CLIP   {pair[0]} / {pair[1]}: {len(found)} faces, over {size * 100:.1f} cm")
+        # Hair and clothes: against the skin, and against each other
+        others = [o for o in arm.children_recursive if o.type == "MESH" and o != ob]
+        trees = {o.name: BVHTree.FromPolygons(posed(o).tolist(), [tuple(p.vertices) for p in o.data.polygons]) for o in others}
+        for i, (piece, t) in enumerate(trees.items()):
+            found = {"skin": len(tree.overlap(t))} | {n: len(t.overlap(u)) for n, u in list(trees.items())[i + 1:]}
+            if any(found.values()):
+                print(f"CLIP   {piece}: " + ", ".join(f"{k} {v}" for k, v in found.items() if v))
         if image and turns:
             render(image, name, f"clip_{pose}")
 

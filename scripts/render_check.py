@@ -4,7 +4,8 @@ Usage:
   blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/render_check.py -- refs/<name>_ref.jpg <step> [head]
 Writes temp/<name>/<step>.png, e.g. step1_body. With "head": a close-up of the front, 3/4, side and back, at the reference's scale.
 
-Everything but the head and the hands gets a flat dark color without shading, before anything is rendered.
+Everything but the head and the hands gets a flat dark color without shading, before anything is rendered, until
+apply_clothes.py has built every group of clothes. From then on, skin coming through the clothes shows.
 """
 import json
 import math
@@ -40,13 +41,16 @@ def flat(name, color=None, image=None):
 
 
 def covered_mesh():
-    """Copy of the body as posed, in world space, with the cover on."""
+    """Copy of the body as posed, in world space, with the cover on until the model is dressed."""
     ob = bpy.data.objects["BaseMesh"]
     shown = np.isin(Model().group, list(SHOWN))
     me = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
     if len(me.vertices) != len(shown):
         raise SystemExit("A modifier changes the vertex count: can't tell which faces to cover")
     me.transform(ob.matrix_world)
+    if bpy.data.objects["armature"].get("dressed"):
+        print("Dressed: not covered")
+        return me
     me.materials.append(flat("cover", (0.02, 0.022, 0.03, 1)))
     cover = len(me.materials) - 1
     count = 0
@@ -106,14 +110,13 @@ def render(image, name, step, head=False):
     tall = max(v.co.z for v in me.vertices)
     ref_w = tall * ref.size[0] / ref.size[1]
     (left, front), (right, back) = (f([v.co[:2] for v in me.vertices], axis=0) for f in (np.min, np.max))
-    box, bottom, shown = (0, 0, 1, 1), 0, HEIGHT
+    box, bottom, shown = (0, 0, 1, 1), 0, max(HEIGHT, tall + 0.15)
     span, deep, mid_x, mid_y = right - left, back - front, (left + right) / 2, (front + back) / 2
 
     views = [(0, span, mid_x), (90, deep, -mid_y), (180, span, -mid_x)]
     if head:
         # Same scale as the reference: both are framed by their head height
-        skull = Model()
-        skull = skull.co[skull.group == "head"]
+        skull = np.array([v.co for v in me.vertices])[Model().group == "head"]
         size = tall - skull[skull[:, 1] < skull[:, 1].min() + 0.04][:, 2].min()
         box, heads = head_box(ref, name)
         nose = skull[skull[:, 1].argmin()][2]

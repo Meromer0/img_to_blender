@@ -6,8 +6,8 @@ A pipeline that takes a reference image of a character and modifies a base 3D mo
 > new model or a new tool: it is glue code that chains existing tools together.
 
 > **Status: early.** This repository started as `gif_to_blender` (sprite animations to skeletal animation) and is
-> being repurposed. Body proportions work from image to model (2B is the first character), and the skin color is set by hand;
-> basic face shape and eye color work too, and hair built from a list of locks. Clothes and pose aren't implemented yet.
+> being repurposed. Body proportions work from image to model, and the skin color is set by hand;
+> basic face shape and eye color work too, and hair built from a list of locks, and clothes built around the body. Pose isn't implemented yet.
 
 ## Why
 
@@ -24,32 +24,35 @@ The hard part is that a single image shows one side, in one pose, in one art sty
 
 ## Pipeline
 
-1. **Extract the pose**: `python scripts/extract_pose.py refs/<name>_ref.jpg` detects the joints, which give the bone lengths. Wrong points are corrected as data and redrawn with `python scripts/fix_pose.py refs/<name>_ref.jpg`.
-2. **Measure the image**: Claude Code reads the body widths from the picture into `temp/<name>/measures.json`, marking each one as visible, estimated or unknown.
-3. **Compare**: `python scripts/compare_measures.py refs/<name>_ref.jpg` prints the character next to the base model and warns about proportions that would make the mesh clip. Values are reviewed here, before touching the model.
-4. **Apply**: `python scripts/new_model.py refs/<name>_ref.jpg` copies the base model to `assets/models/<name>.blend`; the original `.blend` is never overwritten. Then, with the copy closed in Blender, this reshapes its mesh and armature together and saves it:
+Six steps, each one finished and checked before the next. `python scripts/new_model.py refs/<name>_ref.jpg` first copies the base
+model to `assets/models/<name>.blend`; the original `.blend` is never overwritten. The values of each character live in
+`temp/<name>/`, not in the scripts.
 
-   ```
-   blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/apply_measures.py -- refs/<name>_ref.jpg
-   ```
+| Step | What it changes in the model | Script | Values |
+|---|---|---|---|
+| 1. Body proportions and skin color | Limb, torso and head size, shoulder and hip width; skin material (by hand) | `apply_measures.py` | `measures.json` |
+| 2. Face and eyes | Nose, mouth, chin, lips, mole and eye color, in a separate shape key | `apply_face.py` | `face.json` |
+| 3. Hair and head accessories | New geometry that follows the head bone: hair, and optionally a headband and a blindfold | `apply_hair.py` | `hair.json` |
+| 4. Clothes and accessories | New geometry that follows the armature, built in groups. Lace, patterns and trims are painted as textures. High heels also tilt the feet and raise the model | `apply_clothes.py` | `clothes.json` |
+| 5. Pose | The armature's pose, matched to the image. The rest pose stays a T-pose | Not implemented yet | |
+| 6. Details (optional) | Finer versions of parts that were kept simple, such as painted lace | Not implemented yet | |
 
-   It also attaches the eyes, teeth and tongue to the head bone: they have no weights in the base model and would stay behind. The original shape is kept inside the copy, so it can be run again after changing the measures, but a new run discards other edits to the vertices or bones.
-5. **Apply the face**: `scripts/apply_face.py`, run the same way, reads `temp/<name>/face.json` and changes the nose, mouth, chin, lips, mole and eye color. The shape is a separate shape key.
-6. **Build the hair**: `scripts/apply_hair.py`, run the same way, reads `temp/<name>/hair.json` and builds the hair, and optionally a headband and a blindfold, as separate objects that follow the head bone.
-7. **Verify**: `apply_measures.py` prints the base, target and result of each measure and marks the ones off by more than 3%. The hip outline is only approximate, because it mostly comes from the thighs. `scripts/render_check.py` renders the front, side and back next to the reference image into `temp/<name>/`, with the body covered in a flat color until the character has clothes. `scripts/clip_test.py` poses the model and counts the faces that go through each other.
+The `apply_*.py` scripts save the copy, so close it in Blender first. They all run the same way:
 
-Only body proportions, skin color, face, eye color and hair are covered so far.
+```
+blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/apply_measures.py -- refs/<name>_ref.jpg
+```
 
-Features to extract, in the intended order:
+**Measuring the image (step 1)**
+- `python scripts/extract_pose.py refs/<name>_ref.jpg` detects the joints, which give the bone lengths. Wrong points are corrected as data and redrawn with `python scripts/fix_pose.py refs/<name>_ref.jpg`.
+- Claude Code reads the body widths from the picture into `temp/<name>/measures.json`, marking each one as visible, estimated or unknown.
+- `python scripts/compare_measures.py refs/<name>_ref.jpg` prints the character next to the base model and warns about proportions that would make the mesh clip. Values are reviewed here, before touching the model.
+- `apply_measures.py` then reshapes the mesh and the armature together. It also attaches the eyes, teeth and tongue to the head bone: they have no weights in the base model and would stay behind. The original shape is kept inside the copy, so it can be run again after changing the measures, but a new run discards other edits to the vertices or bones.
 
-| Feature | What it changes in the model |
-|---|---|
-| Body proportions and skin color | Limb, torso and head size, shoulder and hip width; skin material |
-| Face and eyes | Eye, nose, mouth and jaw shape; lip and iris color |
-| Hair and head accessories | New geometry: the base model has none |
-| Clothes and accessories | New geometry: the base model has none |
-| Pose | The armature's pose, matched to the image. The rest pose stays a T-pose |
-| Details (optional) | Finer versions of parts that were kept simple, such as painted lace |
+**Checking each step**
+- `apply_measures.py` prints the base, target and result of each measure and marks the ones off by more than 3%. The hip outline is only approximate, because it mostly comes from the thighs.
+- `scripts/render_check.py` renders the front, side and back next to the reference image into `temp/<name>/`, with the body covered in a flat color until the character has clothes.
+- `scripts/clip_test.py` poses the model and counts the faces that go through each other.
 
 `utility_remove_background.json` is a ComfyUI workflow that removes the background of a reference image, for when it gets in
 the way. It needs the RMBG nodes, and isn't connected to a script yet.
@@ -105,7 +108,7 @@ in T-pose and facing -Y.
 
   Use `python.exe` rather than `blender-mcp.exe`, which stops working if its folder is moved.
 - Reference images in `refs/`, named `<name>_ref.jpg` (not committed: bring your own).
-- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `render_check.py` and `clip_test.py` use Blender's bundled Python).
+- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `render_check.py` and `clip_test.py` use Blender's bundled Python).
 - ComfyUI running with the SDPose model and nodes, and a `.env` copied from `.env.example` with your ComfyUI address and
   output folder.
 

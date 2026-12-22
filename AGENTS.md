@@ -1,10 +1,10 @@
 # img2Blender: match a base model to a reference image
 
 Take one reference image of a character and modify the rigged base model in Blender to match it.
-Early stage: the scripts extract the pose, measure, compare and apply the body proportions (first done on 2B), render
+Early stage: the scripts extract the pose, measure, compare and apply the body proportions, render
 a check image and test for clipping. The skin color is set by hand. `apply_face.py`
 does the face and eye color. `apply_hair.py` builds the hair and head
-accessories. Clothes and pose aren't built yet. Update this file as steps get built and tested.
+accessories, and `apply_clothes.py` the clothes. The pose isn't built yet. Update this file as steps get built and tested.
 
 ## Files
 
@@ -13,7 +13,7 @@ accessories. Clothes and pose aren't built yet. Update this file as steps get bu
 | Reference images (input) | `refs/<name>_ref.jpg` (not committed) |
 | Base model | `female_model.blend` (third-party, not committed), measured in `base_measures.json` |
 | Character models (output) | `assets/models/<name>.blend` (not committed) |
-| Working files: renders, comparisons, backups | `temp/<name>/` (not committed) |
+| Working files: values, results, renders, comparisons, backups | `temp/<name>/` (not committed) |
 | ComfyUI workflows | `utility_*.json`. `utility_remove_background.json` removes the background of a reference image (see "Reading a reference image") |
 | Blender MCP config | `.mcp.json` (not committed) |
 
@@ -31,28 +31,30 @@ accessories. Clothes and pose aren't built yet. Update this file as steps get bu
 - `armature`: 65 bones. Sides are `.l` / `.r`. The neck bone is spelled `kneck`. No facial bones.
 - The Jiggle Physics add-on is installed, but the model doesn't use it.
 
-## Process
+## Process for each step
 
-1. **Read the image**: view `refs/<name>_ref.jpg` directly. List the features, and mark each one as *visible*,
-   *estimated* (hidden by clothes, foreshortened, or in depth) or *unknown* (outside the picture).
-2. **Agree on the values**: show the list to the user before changing the model. Ask about estimated features that
-   matter; leave unknown ones at the base model's value. **When information is missing** (e.g. the back of the outfit),
-   ask the user for another reference first. If there isn't one, make a simple version that matches what's visible.
-3. **Apply**: before the first change, run `python scripts/new_model.py refs/<name>_ref.jpg`. It copies the base model
-   to `assets/models/<name>.blend` and refuses to overwrite an existing copy. Open the copy in Blender and check that it's
-   the open file before editing. Never work on `female_model.blend` itself unless the user asks for it.
-   For body proportions, use `scripts/apply_measures.py` (see "Applying the proportions").
-4. **Verify**: check the body with measurements (`scripts/measure_model.py`) and leave the user an image of each step in
-   `temp/<name>/<step>.png` (e.g. `step1_body`). **Until the model is dressed, only render and open it with the body
-   covered**, using `scripts/render_check.py`:
+- **Read the image**: view `refs/<name>_ref.jpg` directly. List the features, and mark each one as *visible*,
+  *estimated* (hidden by clothes, foreshortened, or in depth) or *unknown* (outside the picture).
+- **Agree on the values**: show the list to the user before changing the model. Ask about estimated features that
+  matter; leave unknown ones at the base model's value. **When information is missing** (e.g. the back of the outfit),
+  ask the user for another reference first. If there isn't one, make a simple version that matches what's visible.
+- **Apply**: before the first change, run `python scripts/new_model.py refs/<name>_ref.jpg`. It copies the base model
+  to `assets/models/<name>.blend` and refuses to overwrite an existing copy. Open the copy in Blender and check that it's
+  the open file before editing. Never work on `female_model.blend` itself unless the user asks for it.
+  For body proportions, use `scripts/apply_measures.py` (see "Applying the proportions").
+- **Verify**: check the body with measurements (`scripts/measure_model.py`) and leave the user an image of each step in
+  `temp/<name>/<step>.png` (e.g. `step1_body`). **Until the model is dressed, only render and open it with the body
+  covered**, using `scripts/render_check.py`:
 
-   `blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/render_check.py -- refs/<name>_ref.jpg <step>`
+  `blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/render_check.py -- refs/<name>_ref.jpg <step>`
 
-   It shows the reference and the front, side and back, with everything but the head and hands in a flat dark color. It
-   never saves the `.blend`. Creases inside the outline don't show, and the reference isn't at the same scale (its
-   margins count). Once dressed, also compare from the image's angle. Iterate.
+  It shows the reference and the front, side and back, with everything but the head and hands in a flat dark color. It
+  never saves the `.blend`. Creases inside the outline don't show, and the reference isn't at the same scale (its
+  margins count). Once dressed, also compare from the image's angle. Iterate.
 
-## Features, in order
+## The six steps
+
+The README uses the same numbers: change both together.
 
 1. **Body proportions and skin color**: limb, torso and head size, shoulder and hip width; `Skin` material.
 2. **Face and eyes**: eye, nose, mouth and jaw shape, with a shape key, since there are no facial bones; lips and `Iris` color.
@@ -68,19 +70,20 @@ Rules for steps 3 and 4:
 - **Keep details simple**: paint lace, patterns and trims as textures instead of modeling them. Once everything is done, offer
   step 6 to add detail.
 - **Accessories can change the pose**: if one changes how the body stands (e.g. heels), build it for the changed position (feet
-  tilted, model raised), and keep that position in the final pose.
+  tilted, model raised), and keep that position in the final pose. `apply_clothes.py` stores it in the armature's `standing`
+  property; start every pose from it with `set_pose` in `clip_test.py`.
 - Build step 4 in groups, and check each one before the next: dress, sleeves and gloves, legs.
 
 ## Tests for each step
 
-In this order. Steps 4 to 6 are planned: correct their row once they've been done.
+In this order. Steps 5 and 6 are planned: correct their row once they've been done.
 
 | Step | Measure | Look (body covered until dressed) | Clipping |
 |---|---|---|---|
 | 1. Body and skin color | Table printed by `apply_measures.py`; `Skin` color against the image's lit skin | `step1_body.png` | `clip_test.py` |
 | 2. Face and eyes | Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only head rows may change (they use the nose tip as reference) | `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
 | 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
-| 4. Clothes and accessories | Lengths and edges against the image's landmarks | `step4_<group>.png`, one per group | New pieces against the hair and against the body, in the T-pose and in the poses of `clip_test.py` |
+| 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
 | 5. Pose | Joint angles against `pose_fixed.json` | `step5_pose.png`, from the image's angle | Body and clothes in the final pose |
 | 6. Details (optional) | Whatever the detail changes, against the image | `step6_details.png` | The new detail against what's under it, in the T-pose and in the final pose |
 
@@ -92,19 +95,11 @@ In this order. Steps 4 to 6 are planned: correct their row once they've been don
 Compare with the base model, since some contact is normal behind a bent knee. Base result: 0 faces in the T-pose, 0 with
 the arms down, 60 with the legs bent. Contact between faces less than 5 cm apart in the T-pose isn't counted.
 
-### Results: 2B
+### Results
 
-No back reference: the back is a simple version that matches the front.
-
-- **Step 1, done.** Proportions within 1.5% except the hips (see "Applying the proportions"); the user accepted them.
-  Skin `#F0D4C8`. Clipping: 0 faces in the T-pose, 7 with the arms down (left upper arm against the chest, about 3 cm), 76
-  with the legs bent (same places as the base). Claude judged it minor.
-- **Step 2, done.** Values in `temp/2b/face.json`. Nose to chin 28% to 23% of the
-  head height, mouth width 22% to 15%, lips thinned by 25% at the user's request. Eyes are generic because the blindfold hides them: base shape, blue-gray
-  `#7088A8` to go with the outfit. Skin against eyes and tongue: no change; teeth: 421 to 425 pairs of faces. Running the
-  script twice gives the same mesh.
-- **Step 3, done.** Values in `temp/2b/hair.json`; all clipping counts 0. Locks made more irregular at the user's request.
-- **Step 4, next.** Dress, sleeves and gloves, legs.
+Write each character's results in `temp/<name>/results.md`: status of the six steps, values that matter, test results, what the
+user accepted and what was simplified. Read it before continuing a character. Don't name characters in this file, the README,
+the scripts or commit messages: they're often copyrighted, and the repository is public.
 
 ## Reading a reference image
 
@@ -162,7 +157,7 @@ after the user agrees on the table, with the copy closed in Blender (use the ful
 - It prints base, target and result, marks rows off by more than 3%, and counts vertices that crossed to the other side of
   the body (should be 0). To check the saved file, run `measure_model.py` on it.
 - `hips_height` isn't supported, and `hips_w` / `hips_d` only guide the pelvis, because the thighs make most of the hip
-  outline. Expect those three to be marked: on 2B they ended at -15%, +4% and +9% from the target, and every other row
+  outline. Expect those three to be marked: on the first character they ended at -15%, +4% and +9% from the target, and every other row
   within 1.5%.
 
 ## Applying the face
@@ -196,6 +191,24 @@ and run:
 - **It saves the copy**, and prints how many faces go through the skin and the blindfold: all should be 0. It doesn't test the
   hair against the shoulders when the head turns.
 - `render_check.py` shows every mesh on the armature, and still covers the body.
+
+## Building the clothes
+
+Step 4. Write the values in `temp/<name>/clothes.json` (format in the script's docstring), close the copy in Blender and run
+it for one group at a time, checking each one before the next. Without a group it builds all of them:
+
+`blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/apply_clothes.py -- refs/<name>_ref.jpg [group]`
+
+- To get the heights, convert the image's pixels to meters with the joints both have (shoulder, hip, knee, ankle).
+- Tight pieces (`shell`) copy the body's surface and its weights, so they bend with it. Loose ones (`skirt`, `sleeve`) follow the
+  nearest skin, evened out. Each piece is its own object, and running it again replaces it. Run it again after changing the
+  proportions: the values are in meters, so check them first.
+- **It saves the copy**, in the standing pose if there are heels. The rest pose is still the T-pose with flat feet.
+- Drawings (`paint`) are textures packed in the `.blend`, so they survive an export.
+- Once every group is built it marks the armature as `dressed`, and `render_check.py` stops covering the body.
+- Clipping counts are never all 0: hidden edges count too (the end of a sleeve inside the dress, the top of the heel inside
+  the shoe). What matters is that no skin shows in the images, and that the counts don't grow after a change.
+- The skirt has no physics: with the legs bent it opens stiffly around the thighs.
 
 ## Pose extraction
 
@@ -250,7 +263,7 @@ both, joint to joint, before looking at outlines. Pose points are OpenPose 18; e
 
 - Blender must be open with the MCP add-on enabled. Inspect the scene before changing it.
 - Check which file is open and whether it has unsaved changes before editing. Don't save unless the user asks
-  (`apply_measures.py` always saves the copy).
+  (the `apply_*.py` scripts always save the copy).
 - Keep the topology, bone names and skin weights usable: check that the mesh still deforms well after a change.
 - Character-specific values are data, not constants inside a generic script.
 
