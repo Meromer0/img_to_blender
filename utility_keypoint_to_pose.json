@@ -1,0 +1,48 @@
+{
+  "1": {
+    "inputs": {
+      "draw_body": true,
+      "draw_hands": true,
+      "draw_face": true,
+      "draw_feet": true,
+      "stick_width": 4,
+      "face_point_size": 2,
+      "score_threshold": 0.25,
+      "draw_head": true,
+      "keypoints": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "SDPoseDrawKeypoints",
+    "_meta": {
+      "title": "SDPose Draw Keypoints",
+      "cnr_id": "comfy-core",
+      "ver": "0.15.0"
+    }
+  },
+  "3": {
+    "inputs": {
+      "filename_prefix": "Poses/Key2Pose_2026-11-26_103747",
+      "images": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.65"
+    }
+  },
+  "4": {
+    "inputs": {
+      "json_str": "[]"
+    },
+    "class_type": "huchenlei.LoadOpenposeJSON",
+    "_meta": {
+      "title": "Load Openpose JSON"
+    }
+  }
+}

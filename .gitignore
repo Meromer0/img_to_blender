@@ -1,0 +1,18 @@
+# Local / personal data
+.env
+.claude/settings.local.json
+.mcp.json
+
+# Working and third-party folders
+refs/
+poses/
+temp/
+assets/
+
+# Binaries
+*.fbx
+*.FBX
+*.blend
+*.blend1
+*.mcpb
+__pycache__/

@@ -1,0 +1,118 @@
+"""Measure a Blender model's body. Never modifies the .blend. Two uses:
+
+1. Base model, once (again only if female_model.blend changes). Writes base_measures.json:
+     blender --background female_model.blend --python scripts/measure_model.py
+2. Edited copy, to verify it. Run inside Blender with the copy open; returns the measures, saves nothing:
+     import runpy
+     result = runpy.run_path(r"<root>/scripts/measure_model.py", run_name="__main__")["REPORT"]
+
+Every value is a ratio to the leg length (hip joint to knee joint to ankle joint), so images and models can be compared.
+*_w is the width seen from the front, *_d the depth seen from the side. Limbs are measured on the right side.
+"""
+import json
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+ARM = {"upperarm", "forearm", "hand", "palm1", "palm2", "palm3", "palm4"} | {
+    f"{f}{i}" for f in ("thumb", "index", "middle", "ring", "pinky") for i in (1, 2, 3)}
+X, Y, Z = 0, 1, 2
+
+
+class Model:
+    def __init__(self, mesh="BaseMesh", armature="armature"):
+        ob, self.arm = bpy.data.objects[mesh], bpy.data.objects[armature]
+        me = ob.data
+        co = np.empty(len(me.vertices) * 3)
+        me.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        # Add the shape keys, if any, without touching the mesh
+        if me.shape_keys:
+            keys = me.shape_keys.key_blocks
+            read = lambda k: np.array([p.co for p in k.data])
+            co = read(keys[0]) + sum((k.value * (read(k) - read(k.relative_key)) for k in keys[1:] if not k.mute),
+                                     np.zeros_like(co))
+        m = np.array(ob.matrix_world)
+        self.co = co @ m[:3, :3].T + m[:3, 3]
+        names = [g.name for g in ob.vertex_groups]
+        self.group = np.array([names[max(v.groups, key=lambda g: g.weight).group] if v.groups else ""
+                               for v in me.vertices])
+        edges = np.empty(len(me.edges) * 2, int)
+        me.edges.foreach_get("vertices", edges)
+        self.edges = edges.reshape(-1, 2)
+
+    def joint(self, bone):
+        return np.array(self.arm.matrix_world @ self.arm.data.bones[bone].head_local)
+
+    def section(self, point, axis, mask):
+        """Points where the plane through `point`, perpendicular to `axis`, cuts the masked part of the mesh."""
+        e = self.edges[mask[self.edges].all(axis=1)]
+        d = (self.co[e] - point) @ (axis / np.linalg.norm(axis))
+        cut = d[:, 0] * d[:, 1] < 0
+        e, d = e[cut], d[cut]
+        t = (d[:, 0] / (d[:, 0] - d[:, 1]))[:, None]
+        return self.co[e[:, 0]] * (1 - t) + self.co[e[:, 1]] * t
+
+
+def measure(m):
+    j = m.joint
+    base = np.array([g[:-2] if g.endswith((".l", ".r")) else g for g in m.group])
+    right = np.char.endswith(m.group, ".r")
+    torso = ~np.isin(base, list(ARM | {"head", "shin", "foot", "toe"}))
+    arm_r, leg_r = np.isin(base, list(ARM)) & right, np.isin(base, ["thigh", "shin", "foot"]) & right
+    sh, el, wr = j("upperarm.r"), j("forearm.r"), j("hand.r")
+    hip, kn, an = j("thigh.r"), j("shin.r"), j("foot.r")
+    dist = lambda a, b: np.linalg.norm(a - b)
+    leg = dist(hip, kn) + dist(kn, an)
+    r = {}
+
+    # Skeleton
+    r["torso_length"] = sh[Z] - hip[Z]
+    r["shoulder_joints_w"] = dist(sh, j("upperarm.l"))
+    r["hip_joints_w"] = dist(hip, j("thigh.l"))
+    r["upper_arm_length"], r["forearm_length"] = dist(sh, el), dist(el, wr)
+    r["thigh_length"], r["shin_length"] = dist(hip, kn), dist(kn, an)
+
+    # Head, hand and foot
+    head = m.co[base == "head"]
+    chin = head[head[:, Y] < head[:, Y].min() + 0.04][:, Z].min()
+    r["head_height"] = head[:, Z].max() - chin
+    r["head_w"], r["head_d"] = np.ptp(head[:, X]), np.ptp(head[:, Y])
+    r["chin_to_shoulders"] = chin - sh[Z]
+    r["hand_length"] = wr[X] - m.co[arm_r][:, X].min()
+    r["foot_length"] = np.ptp(m.co[np.isin(base, ["foot", "toe"]) & right][:, Y])
+
+    # Torso: horizontal cuts from below the hip joints to the shoulders
+    levels = np.linspace(hip[Z] - 0.25 * leg, sh[Z] - 0.03, 120)
+    cuts = [m.section(np.array([0, 0, z]), np.array([0, 0, 1.0]), torso) for z in levels]
+    w, d = (np.array([np.ptp(c[:, a]) if len(c) else 0 for c in cuts]) for a in (X, Y))
+    f = (levels - hip[Z]) / (sh[Z] - hip[Z])  # 0 = hip joints, 1 = shoulder joints
+    pick = lambda values, lo, hi, best: int(best(np.where((f > lo) & (f < hi), values, np.nan)))
+    bust, waist, hips = (pick(d, 0.5, 0.9, np.nanargmax), pick(w, 0.15, 0.6, np.nanargmin),
+                         pick(w, -1, 0.15, np.nanargmax))
+    for name, i in (("bust", bust), ("waist", waist), ("hips", hips)):
+        r[f"{name}_height"] = levels[i] - hip[Z]
+        r[f"{name}_w"], r[f"{name}_d"] = w[i], d[i]
+
+    # Limbs: cuts perpendicular to the bone. Arms are horizontal in the rest pose: their front width is vertical
+    def limb(name, a, b, t, mask, axis):
+        c = m.section(a + (b - a) * t, b - a, mask)
+        r[f"{name}_w"], r[f"{name}_d"] = np.ptp(c[:, axis]), np.ptp(c[:, Y])
+
+    limb("neck", j("kneck"), j("head"), 0.5, np.isin(base, ["kneck", "head", "spine.4"]), X)
+    for name, a, b, t in (("upper_arm", sh, el, 0.5), ("elbow", sh, el, 0.98), ("forearm", el, wr, 0.25),
+                          ("wrist", el, wr, 0.97)):
+        limb(name, a, b, t, arm_r, Z)
+    for name, a, b, t in (("upper_thigh", hip, kn, 0.25), ("mid_thigh", hip, kn, 0.5), ("knee", hip, kn, 0.98),
+                          ("calf", kn, an, 0.3), ("ankle", kn, an, 0.9)):
+        limb(name, a, b, t, leg_r, X)
+    return {k: round(float(v / leg), 3) for k, v in r.items()}
+
+
+if __name__ == "__main__":
+    REPORT = measure(Model())
+    if bpy.app.background and Path(bpy.data.filepath).name == "female_model.blend":
+        (ROOT / "base_measures.json").write_text(json.dumps(REPORT, indent=2) + "\n", encoding="utf-8")
+        print("Wrote base_measures.json")
