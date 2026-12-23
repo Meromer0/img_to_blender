@@ -333,6 +333,10 @@ the same scripts on the real one. These details have options, all described in t
 |---|---|---|
 | Fingers and wrists | `fingers`, `roll` and finger rows of `depth`, in `stance.json` | `apply_pose.py` |
 | Iris gradient and highlights, navel and abdomen | `iris_dark` and `navel`, in `face.json` | `apply_face.py` |
+| Lash flicks, fuller cheeks | `lash_flicks` and `cheeks`, in `face.json` | `apply_face.py`, then hair, clothes and pose |
+| One earring, or hanging ones | `side` and `drop` of `earrings`, in `hair.json` | `apply_hair.py` |
+| Breasts held together by the dress | a `press` piece, first in its group, in `clothes.json` | `apply_clothes.py`, then `apply_pose.py` |
+| Sewn thread with relief | `"thread": true` in a dashed `paint` line, in `clothes.json` | `apply_clothes.py` with the group, then `apply_pose.py` |
 | Fine hair strands in two tones | `streaks`, in `hair.json` | `apply_hair.py` |
 | Folds in tight cloth, stitches | `folds`, and `dash` in a `paint` line, in `clothes.json` | `apply_clothes.py` with the group, then `apply_pose.py` |
 | Wind in the skirt, folds gathered at the slit | `blow` and `gathers` of the skirt, in `clothes.json` | `apply_clothes.py` with the skirt's group, then `apply_pose.py` |
@@ -341,6 +345,10 @@ the same scripts on the real one. These details have options, all described in t
   turn between `forearm` and `hand` so the wrist doesn't pinch.
 - Wind is part of the skirt's shape, not physics: it stays in every pose. It can push the cloth into a hand, so fix that with
   the arm's or the thumb's `depth`.
+- `press` is a shape key of the body (`pressed`), so the bare body doesn't change. `apply_face.py` removes it: run the clothes again.
+  The bodice then touches the skin inside the closed cleft (about 50 faces): check that nothing shows. Don't add `taut` there, it puckers.
+- A face that looks thin may only have hollow cheeks: compare the width of its front part before raising `jaw_w`, and use `cheeks`.
+- Don't paint the crease of the eyelid: the mesh already has one, and a second line looks like a wrinkle.
 
 ## Pose extraction
 

@@ -33,9 +33,12 @@ Meters, in the T-pose. |x| is used for x, so pieces are symmetric. Every piece h
             via: [[x, y, z], ...] instead of path, pulled tight over the skin at `gap` in `smooth` rounds (100); on: name of a strap built before, to move with it; leg: x of the middle of the left leg, for a strap around each leg
   buckle  plates on a strap: at: [[degrees, z, tilt], ...], size: [width, height], thick, gap: distance to the skin;
             leg: like in a strap; frame: optional width of the border, for an open buckle with a prong
+  press   the dress holds the breasts together: a shape key of the body ("pressed"), so the bare body doesn't change. Put it first in its group.
+            in: how far each one moves to the middle; z: [zero, full, full, zero] heights; round: how far the top half swells, at: [x, z] of
+            the middle of the swelling and size: how far it reaches
 "metal": true makes a piece metallic.
 "paint" draws on the piece's texture, in order: {"fill" or "line": color, "points": [...], "w": line width, "mirror": true,
-"dash": [on, off] for stitches, "smooth": true, "back": true to draw it on the back of a shell too ("only": not on the front), "repeat": [first, step, count]}. Points are [x, z] on a shell seen from the front ("view": "top" makes them
+"dash": [on, off] for stitches, "thread": true to draw them as sewn thread with needle holes, in relief, "smooth": true, "back": true to draw it on the back of a shell too ("only": not on the front), "repeat": [first, step, count]}. Points are [x, z] on a shell seen from the front ("view": "top" makes them
 [x, y]), [degrees, meters above the hem] on a skirt, [meters along it, meters from its middle] on a strap and [y, z] on a shoe.
 """
 import json
@@ -55,7 +58,7 @@ from apply_hair import band, grid, join, spline
 from clip_test import posed, set_pose
 from measure_model import ROOT, X, Y, Z, Model
 
-PIXELS = 2048  # longer side of a painted texture
+PIXELS = 2048  # longer side of a painted texture; double if it has thread
 
 
 class Body:
@@ -108,14 +111,34 @@ def edges_of(faces):
 
 
 def paint(name, color, shapes, box, degree=0.006):
-    """Texture covering `box` (left, bottom, right, top) in the units of the points."""
+    """Texture covering `box` (left, bottom, right, top) in the units of the points, and its relief if it has thread."""
+    sewn = any(s.get("thread") for s in shapes)
     span = np.array([box[2] - box[0], box[3] - box[1]])
     # A skirt's box is degrees x meters
     real = span * ([degree, 1] if span[0] > 10 else [1, 1])
-    w, h = np.maximum(PIXELS * real / real.max(), 16).astype(int)
+    w, h = np.maximum(PIXELS * (1 + sewn) * real / real.max(), 16).astype(int)
     px = real[0] / w
     img = np.tile(np.array(linear(color)), (h, w, 1))
     gx, gy = np.meshgrid((np.arange(w) + 0.5) * px, (np.arange(h) + 0.5) * px)
+
+    relief = np.full((h, w), 0.5)
+
+    def sew(s, near, at, across):
+        """Rounded stitches with light on top, twisted, a bit uneven, between dark needle holes on a pressed seam."""
+        (on, off), half = s["dash"], s["w"] / 2
+        n = np.floor(at / (on + off))
+        uneven = lambda k: np.modf(np.abs(np.sin(n * 12.9898 + k) * 43758.5453))[0] - 0.5  # -0.5 to 0.5, one per stitch
+        along = at - n * (on + off) - on / 2
+        side = across - half * (0.35 * uneven(1) + 0.5 * uneven(2) * along / on)
+        far = np.hypot(np.maximum(abs(along) - (on * (1 + 0.25 * uneven(3)) / 2 - half), 0), side)
+        hole = np.hypot(np.maximum(on / 2 + half * 0.3 - abs(along), 0) * 1.5 + np.maximum(abs(along) - on / 2 - half * 0.3, 0), across)
+        seam = 0.55 * np.clip(1 - (near / (2.2 * half)) ** 2, 0, 1)
+        dark = np.maximum(seam, 0.9 * np.clip((half * 0.8 - hole) / px + 0.5, 0, 1))
+        cover, up = np.clip((half - far) / px + 0.5, 0, 1), np.sqrt(np.clip(1 - (far / half) ** 2, 0, 1))
+        light = (0.35 + 0.65 * up) * (0.86 + 0.14 * np.sin((along + side * 1.2) * 2 * math.pi / (0.45 * on)))
+        img[..., :3] *= (1 - dark)[..., None]
+        img[..., :3] = img[..., :3] * (1 - cover)[..., None] + (np.array(linear(s["line"])[:3]) * light[..., None]) * cover[..., None]
+        relief[:] = np.where(cover > 0.5, 0.5 + 0.5 * up, np.minimum(relief, 0.5 - 0.5 * dark))
 
     def draw(s, pts):
         p = (np.array(pts, float) - box[:2]) * real / span
@@ -124,17 +147,25 @@ def paint(name, color, shapes, box, degree=0.006):
         closed = "fill" in s or s.get("closed")
         ends = list(zip(p, np.roll(p, -1, axis=0)))[:None if closed else -1]
         near, inside = np.full((h, w), 1e9), np.zeros((h, w), bool)
-        at, start = np.zeros((h, w)), 0
+        at, across, start = np.zeros((h, w)), np.full((h, w), 1e9), 0
         for a, b in ends:
-            d = b - a
-            t = np.clip(((gx - a[0]) * d[0] + (gy - a[1]) * d[1]) / max(d @ d, 1e-12), 0, 1)
-            this = np.hypot(gx - a[0] - t * d[0], gy - a[1] - t * d[1])
+            d, spot = b - a, ...
+            if "fill" not in s:  # only the pixels around it
+                (l, u), (r, o) = np.maximum((np.minimum(a, b) - 2 * s["w"]) / px - 2, 0).astype(int), np.maximum((np.maximum(a, b) + 2 * s["w"]) / px + 2, 0).astype(int)
+                spot = np.s_[u:o, l:r]
+            x, y, was = gx[spot] - a[0], gy[spot] - a[1], near[spot]
+            t = np.clip((x * d[0] + y * d[1]) / max(d @ d, 1e-12), 0, 1)
+            this = np.hypot(x - t * d[0], y - t * d[1])
             if "dash" in s:
-                at = np.where(this < near, start + t * math.hypot(*d), at)
+                at[spot] = np.where(this < was, start + t * math.hypot(*d), at[spot])
+                if s.get("thread"):
+                    across[spot] = np.where(this < was, np.copysign(this, x * d[1] - y * d[0]), across[spot])
                 start += math.hypot(*d)
-            near = np.minimum(near, this)
+            near[spot] = np.minimum(was, this)
             if "fill" in s and a[1] != b[1]:
                 inside ^= ((a[1] > gy) != (b[1] > gy)) & (gx < a[0] + (gy - a[1]) * d[0] / d[1])
+        if s.get("thread"):
+            return sew(s, near, at, across)
         far = np.where(inside, -near, near) if "fill" in s else near - s["w"] / 2
         cover = np.clip(0.5 - far / px, 0, 1)[..., None]
         if "dash" in s:
@@ -148,15 +179,19 @@ def paint(name, color, shapes, box, degree=0.006):
             draw(s, pts)
             if s.get("mirror"):
                 draw(s, [[-x, y] for x, y in pts])
-    old = bpy.data.images.get(name)
-    if old:
-        bpy.data.images.remove(old)
-    out = bpy.data.images.new(name, int(w), int(h))
+    def save(name, pixels, **kind):
+        old = bpy.data.images.get(name)
+        if old:
+            bpy.data.images.remove(old)
+        out = bpy.data.images.new(name, int(w), int(h), **kind)
+        out.pixels.foreach_set(pixels.astype(np.float32).ravel())
+        out.pack()
+        return out
+
     c = np.clip(img[..., :3], 0, 1)
     img[..., :3] = np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
-    out.pixels.foreach_set(img.astype(np.float32).ravel())
-    out.pack()
-    return out
+    high = np.concatenate([np.repeat(relief[..., None], 3, axis=2), np.ones((h, w, 1))], axis=2)
+    return save(name, img), save(f"{name} relief", high, is_data=True) if sewn else None
 
 
 def add(body, name, co, faces, weights, p, flat=None, box=None):
@@ -182,8 +217,14 @@ def add(body, name, co, faces, weights, p, flat=None, box=None):
     bsdf.inputs["Metallic"].default_value = float(p.get("metal", False))
     if flat is not None:
         tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
-        tex.image = paint(name, p["color"], p["paint"], box, p.get("degree", 0.006))
+        tex.image, relief = paint(name, p["color"], p["paint"], box, p.get("degree", 0.006))
         mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        if relief:
+            high, bump = mat.node_tree.nodes.new("ShaderNodeTexImage"), mat.node_tree.nodes.new("ShaderNodeBump")
+            high.image = relief
+            bump.inputs["Distance"].default_value = 0.001
+            mat.node_tree.links.new(high.outputs["Color"], bump.inputs["Height"])
+            mat.node_tree.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     me.materials.append(mat)
     ob = bpy.data.objects.new(name, me)
     body.ob.users_collection[0].objects.link(ob)
@@ -323,6 +364,38 @@ def shell(body, p):
     return out, faces, weights / weights.sum(axis=1)[:, None]
 
 
+def build_press(body, name, p):
+    ob, co = body.ob, body.co
+    x, side = abs(co[:, X]), np.sign(co[:, X])
+    low, full, still, top = p["z"]
+    torso = np.char.startswith(body.m.group, "spine") | np.char.startswith(body.m.group, "breast")
+    held = torso * fade(co[:, Y], -0.07, -0.02) * fade(co[:, Z], full, low) * fade(co[:, Z], still, top) * fade(x, 0.08, 0.15)
+    # The first `in` meters fold flat against the middle, and the rest moves in without changing
+    soft = lambda v: 0.005 * np.log1p(np.exp((v - p["in"]) / 0.005))
+    new = co.copy()
+    new[:, X] += side * held * np.minimum(soft(x) - soft(0) * np.exp(-x / 0.005) + 0.03 * np.minimum(x, p["in"]) - x, 0)
+    a, z = p["at"]
+    swell = p["round"] * torso * fade(co[:, Y], -0.03, 0.0) * np.exp(-((abs(new[:, X]) - a) ** 2 + (co[:, Z] - z) ** 2) / p["size"] ** 2)
+    new[:, Y] -= swell * 0.85
+    new[:, Z] += swell * 0.5
+    crossed = (new[:, X] * side < -1e-6).sum()
+    if crossed:
+        raise SystemExit(f"{name}: {crossed} vertices would cross the middle")
+    me = ob.data
+    if me.shape_keys and "pressed" in me.shape_keys.key_blocks:
+        raise SystemExit("The breasts are already pressed: remove that shape key first")
+    if not me.shape_keys:
+        ob.shape_key_add(name="Basis")
+    key = ob.shape_key_add(name="pressed", from_mix=False)
+    m = np.array(ob.matrix_world)[:3, :3]
+    rest = np.array([v.co for v in me.shape_keys.key_blocks[0].data])
+    key.data.foreach_set("co", (rest + (new - co) @ np.linalg.inv(m).T).astype(np.float32).ravel())
+    key.value = 1
+    bpy.context.view_layer.update()
+    body.__init__()
+    print(f"{name}: moved {(np.linalg.norm(new - co, axis=1) > 1e-5).sum()} vertices, at most {np.linalg.norm(new - co, axis=1).max() * 100:.1f} cm")
+
+
 def build_shell(body, name, p):
     co, faces, weights = shell(body, p)
     if "paint" not in p:
@@ -341,7 +414,10 @@ def build_shell(body, name, p):
         plain = {"fill": p["color"], "points": [[high[0] - shift[0], low[1] - 1], [high[0] + 1, low[1] - 1], [high[0] + 1, high[1] + 1], [high[0] - shift[0], high[1] + 1]]}
         split = len(p["paint"]) - sum(bool(q.get("back")) for q in p["paint"]) // 2
         p["paint"] = [q for q in p["paint"][:split] if q.get("back") != "only"] + [plain] + p["paint"][split:]
-    return add(body, name, co, faces, weights, p, flat, (*low, *high))
+    ob = add(body, name, co, faces, weights, p, flat, (*low, *high))
+    if "rim" in p:  # or the thin border bends the shine of the faces next to it
+        ob.data.set_sharp_from_angle(angle=math.radians(60))
+    return ob
 
 
 def build_skirt(body, name, p, cols=241, rows=48):
@@ -652,12 +728,16 @@ def main():
     if path.name != f"{name}.blend" or path.parent.name != "models":
         raise SystemExit(f"Open assets/models/{name}.blend, not {path}")
     groups = json.loads((ROOT / "temp" / name / "clothes.json").read_text(encoding="utf-8"))
+    keys = bpy.data.objects["BaseMesh"].data.shape_keys
+    chosen = args[1:] or groups
+    if keys and "pressed" in keys.key_blocks and any(p["type"] == "press" for g in chosen for p in groups[g].values()):
+        bpy.data.objects["BaseMesh"].shape_key_remove(keys.key_blocks["pressed"])  # start again from the bare body
     body = Body()
-    for group in args[1:] or groups:
+    for group in chosen:
         for piece, p in groups[group].items():
             globals()[f"build_{p['type']}"](body, piece, p)
     set_pose(body.arm, {})
-    body.arm["dressed"] = all(piece in bpy.data.objects for g in groups.values() for piece in g)  # render_check.py reads it
+    body.arm["dressed"] = all(piece in bpy.data.objects for g in groups.values() for piece in g if g[piece]["type"] != "press")  # render_check.py reads it
     bpy.ops.wm.save_mainfile()
     print(f"Saved {path}")
 

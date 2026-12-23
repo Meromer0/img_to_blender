@@ -19,7 +19,8 @@ the skull. Angles are degrees around the head: 0 is the front, + the character's
                        Long hair: "rows" (22), "wave", "out": radius at the tips, "gather": how much the angles close
                        toward the back at the tips (0.6 keeps them behind the arms), "curl": like in the locks, to both sides
                        "front": false leaves out the short locks on the front of the crown, if the others start at a parting
-  earrings             optional: "at": [x, y, z] of the left one in meters, "r" radius, "color"
+  earrings             optional: "at": [x, y, z] of the left one in meters, "r" radius, "color", "side": "left" or "right" for only one,
+                       "drop": hangs them that many meters below "at" from a thin wire, as drops
   headband             optional: "height" at the front, "w" half width
   blindfold            optional: "bottom" and "top" at the front, "side_drop" how much lower the bottom is at the sides
 
@@ -371,7 +372,11 @@ def main():
     if "earrings" in p:
         e, a, b = p["earrings"], np.linspace(0, 2 * math.pi, 16, endpoint=False), np.linspace(0.05, math.pi - 0.05, 9)
         ball = np.array([[math.sin(j) * math.cos(i), math.sin(j) * math.sin(i), math.cos(j)] for j in b for i in a]) * e["r"]
-        shapes["Earrings"] = join([(ball + np.array(e["at"]) * [s, 1, 1], grid(9, 16, closed=True)) for s in (1, -1)]), e["color"]
+        beads = [ball]
+        if "drop" in e:  # a longer bead, pointed at the top, and its wire
+            beads = [ball * np.where(ball[:, 2:] > 0, [0.75, 0.75, 2], 1) - [0, 0, e["drop"]], ball / e["r"] * [0.0006, 0.0006, e["drop"] / 2] - [0, 0, e["drop"] / 2]]
+        sides = {"left": (1,), "right": (-1,)}.get(e.get("side"), (1, -1))
+        shapes["Earrings"] = join([(bead + np.array(e["at"]) * [s, 1, 1], grid(9, 16, closed=True)) for s in sides for bead in beads]), e["color"]
     for piece, (shape, color) in shapes.items():
         ob = add(piece, shape, color, arm)
         if piece == "Hair" and "streaks" in p:
