@@ -89,7 +89,7 @@ In this order.
 | Step | Measure | Look (body covered until dressed) | Clipping |
 |---|---|---|---|
 | 1. Body and skin color | **Required: `compare_outline.py`, with every row it can check passing.** Table printed by `apply_measures.py`; `Skin` color against the image's lit skin | **Required: `step1_outline.png`**, the model's outline over the image. `step1_body.png`, with the side view for the bust and other depths | `clip_test.py` |
-| 2. Face and eyes | Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only `head_d` may change (it includes the nose) | `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
+| 2. Face and eyes | **Required: `compare_face.py`**, with every row passing or shown to the user with the reason. Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only `head_d` may change (it includes the nose) | **Required: `step2_face_outline.png`**, the lines of the face over the image. `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
 | 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
 | 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
 | 5. Pose | **Required: `compare_outline.py`, with every row it can check passing.** Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | **Required: `step5_outline.png`.** `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
@@ -129,8 +129,21 @@ with the image. **In steps 1 and 5 only**, that includes the outline check (the 
   its arms lowered, without a `pose`), so foreshortened limbs change the thighs and knee height. Say which rows this affects. In step 5
   there's no such excuse, and the rows that waited for the hair and the clothes are checked for the first time: if one fails, the fix may
   be in an earlier step.
-- It doesn't check colors, the face or the depth. Compare the skin with the image in light and in shadow, and in step 2 the face by
-  landmarks (eye line, eye size and spacing, nose, mouth, jaw width, chin), as fractions of the head height.
+- It doesn't check colors, the face or the depth. Compare the skin with the image in light and in shadow. The face has its own check, next.
+
+### Compare the face with the image
+
+In step 2, after every run of `apply_face.py`:
+
+`blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_face.py -- refs/<name>_ref.jpg step2`
+
+- It compares the eyes, irises, brows, nose, mouth, ears and the edge of the cheeks and chin, as fractions of the head height. It writes
+  `step2_face_outline.png`: the image, the image with the model's lines, and the model turned like the image with the image's lines in white.
+- Write `temp/<name>/face_outline.json` first (format in its docstring), from a close-up of the image with a pixel grid. Don't use SDPose's face
+  points: on a drawn face the chin and the eyes come out wrong. Leave out what hair or a hand hides: the face is symmetric.
+- **Use the same head angles as the `pose` of `outline.json`**, and don't adjust them to make a row pass.
+- A drawing doesn't follow perspective, so some rows may not pass (usually the nose sideways, or very big eyes). Don't deform the face for
+  them: show them to the user with the reason. It can't show depth: judge the nose and the cheeks from the side.
 
 ### Approval after each step
 
