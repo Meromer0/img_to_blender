@@ -6,7 +6,7 @@ Usage (close the copy in Blender first):
 The directions of the arms, hands, legs and torso come from pose_fixed.json (or pose.json) in temp/<name>/. What a flat
 image doesn't tell is read by eye, in degrees, from temp/<name>/stance.json. All rows are optional:
   hips, chest, head    {"turn", "tilt", "nod"}, measured from facing the viewer, not from the part below
-  foot.l, foot.r       {"turn"}
+  foot.l, foot.r       {"turn", "nod"}: "nod" lifts the heel of a foot that stands on its toes, e.g. the back one of a step
   depth                {bone: degrees}: how much an arm or leg bone points to the viewer (-: away from the viewer).
                        For a finger ("index.r"), it adds up at each of its three joints
   roll                 {bone: degrees}: twist of a forearm or hand. + brings the thumb to the body. For a shoulder,
@@ -79,8 +79,10 @@ def pose(arm, stance, p, hands, bend, report=False):
         b.matrix = Matrix.LocRotScale(b.matrix.translation, world.inverted() @ turn @ rest[name], b.matrix.to_scale())
         bpy.context.view_layer.update()
 
-    def about(row, tilt=0):
+    def about(row, tilt=0, flat=False):
         v = stance.get(row, {})
+        if flat:
+            v, tilt = {"turn": v.get("turn", 0)}, 0
         turn = lambda axis, degrees: Matrix.Rotation(math.radians(degrees), 4, axis).to_quaternion()
         return turn("Z", v.get("turn", 0)) @ turn("Y", v.get("tilt", tilt)) @ turn("X", v.get("nod", 0))
 
@@ -166,8 +168,8 @@ def pose(arm, stance, p, hands, bend, report=False):
         aim(name, start, p[b] - p[a], depth.get(name, 0) + {"thigh": 1, "shin": -1}.get(kind, 0) * bend[side])
     for side in "rl":
         h = hands[side]
-        for b in ("foot", "toe"):
-            put(f"{b}.{side}", about(f"foot.{side}") @ standing[f"{b}.{side}"])
+        put(f"foot.{side}", about(f"foot.{side}") @ standing[f"foot.{side}"])
+        put(f"toe.{side}", about(f"foot.{side}", flat=True) @ standing[f"toe.{side}"])  # the toes stay on the floor
         if side in reaching:
             continue
         aim(f"hand.{side}", turned[f"forearm.{side}"], h[9] - h[0], depth.get(f"hand.{side}", 0))

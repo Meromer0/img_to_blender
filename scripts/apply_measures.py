@@ -306,7 +306,8 @@ def main():
     model = Model()
     base = measure(model)
     j = model.joint
-    leg = np.linalg.norm(j("shin.r") - j("thigh.r")) + np.linalg.norm(j("foot.r") - j("shin.r"))
+    leg_now = lambda: np.linalg.norm(j("shin.r") - j("thigh.r")) + np.linalg.norm(j("foot.r") - j("shin.r"))
+    leg = leg_now()
     shape = Shape(model, weights, base, leg)
     p = {r: 1.0 if r in BREASTS | {"high_hip_w"} else (target[r] - base[r]) * leg if r in OFFSETS else target[r] / base[r] for r in base}
 
@@ -316,7 +317,8 @@ def main():
         model.joints = {b: move[b](v) for b, v in shape.j.items()}
         # Follow the same places of the body in every round: found again, they'd jump when two widths are close
         model.marks = {n: move["spine.3"]([0, 0, z])[Z] for n, z in shape.marks.items()}
-        got = measure(model)
+        # Always against the base's leg: against its own, a shorter leg would make everything else look too big
+        got = {r: v * leg_now() / leg for r, v in measure(model).items()}
         for r in rows:
             if r in OFFSETS:
                 p[r] += 0.7 * (target[r] - got[r]) * leg

@@ -171,6 +171,9 @@ The pipeline is for any female character, so every character fills in the same r
 4. **Solve the scale warnings first.** They compare the raw readings with the total height. If many rows are off the same way, or most
    lengths grow or shrink together, the leg is the wrong scale: set `"scale": "sole"` in `outline.json` to measure from the hip to
    the sole (with `heel` for heels), and choose every `change` again, because they win over the pixels.
+   **A foot that points to the viewer hangs far below the ankle in the picture and isn't leg**: then `sole` is the ankle point plus the
+   model's own ankle height (heels included), not the lowest pixel. With the lowest pixel the legs came out 8% too long, and
+   the outline check passed because it uses the same `sole`. Check each segment too (shin against head height).
 5. Show it to the user before changing the model.
 
 Body mass and clipping:
@@ -203,6 +206,8 @@ after the user agrees on the table, with the copy closed in Blender (use the ful
   reload it afterwards: saving the old session would undo the result.
 - It attaches every vertex without weights (the eyes, teeth and tongue) to the `head` bone with weight 1, so they move and
   scale with the head. The other weights don't change.
+- The ratios stay relative to the base model's leg, so `thigh_length` and `shin_length` can both shrink to shorten the legs. The body
+  moves down with them: lower the heights in `clothes.json` and the earrings in `hair.json` by the same amount.
 - To change a proportion, edit `measures.json` and run it again. The original shape is stored in the copy (`base_shape` in
   the mesh, `base_bones` in the armature), and each run starts from it. **A new run discards any other edit to the
   vertices or bones**, so finish the proportions before the face.
@@ -306,6 +311,10 @@ docstring), close the copy in Blender and run:
 - The pose points give each limb's direction in the picture, and the lean of the torso. Turns and depth aren't in the points: read
   them from the image (collar, chest and feet for the turns) and adjust them with the check image.
 - It bends the longer leg until both feet are level. If the bend looks too big, tilt the hips a little (`hips`, `tilt`).
+- A step: `nod` on the back foot lifts its heel and keeps the toes on the floor. A back shin that looks short is mostly perspective:
+  don't bend the knee to explain it. Give both legs some `depth` until the printed knee bend is small.
+- If the wrists look bent, check hand points 0 and 9: on curled fingers the knuckles land too far in. Fix them in `corrections.json`.
+- If a tight skirt splits between the legs like shorts, raise its `even` (150 on the third character; at 400 the back thigh came through).
 - If a hand goes into the clothes, change the `depth` of that arm: the front view barely changes.
 - **A hand that touches the head**: use `reach`, not `depth`. Zoom into the image first and decide which way the palm faces and
   where the fingers point, then give the wrist, hand and palm directions. The script solves the elbow and twists the arm so the
