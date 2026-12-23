@@ -142,6 +142,13 @@ In step 2, after every run of `apply_face.py`:
 - Write `temp/<name>/face_outline.json` first (format in its docstring), from a close-up of the image with a pixel grid. Don't use SDPose's face
   points: on a drawn face the chin and the eyes come out wrong. Leave out what hair or a hand hides: the face is symmetric.
 - **Use the same head angles as the `pose` of `outline.json`**, and don't adjust them to make a row pass.
+- Work in three passes:
+  1. **Outline**: correct the face with the check at that angle.
+  2. **Angles**: run the check again on a copy outside the project, with the same angle and small variations (`turn`, `tilt` and `nod`, 3 or 4 degrees
+     each way). A row that fails at all of them is a real difference in the shape; one that comes and goes is only the angle.
+  3. **Does it look like a human?** The outline is a guide, and this pass wins over it. Look at the front, 3/4 and side views next to the face with the
+     key at 0: the eyes sit in the head, the far lid doesn't push past the temple, and there's no rim around the eyes or fold beside the mouth.
+     Rows that fail because of this pass are fine: tell the user which ones.
 - A drawing doesn't follow perspective, so some rows may not pass (usually the nose sideways, or very big eyes). Don't deform the face for
   them: show them to the user with the reason. It can't show depth: judge the nose and the cheeks from the side.
 
@@ -258,6 +265,7 @@ Blender and run:
 - `eye_w`, `eye_h` and `smile` shape visible eyes and the mouth. Compare the eye with the image as a fraction of the head height.
 - The base face is already soft and young. Big changes of `nose_size`, `smile`, `eye_h` or `chin_w` pinch the nose, hollow the
   cheeks and stretch the lower lids, which looks older: keep them small, compare with the key at 0, and add `soft`.
+- Big eyes pop out of the head: at `eye_h` 0.64, `eye_w` 0.37 and `eye_out` 0.008 they had a rim like goggles. About 0.3, 0.18 and 0 still look natural.
 - Compare the eye spacing too (middle of one iris to the other, over the head height): `eye_out` moves the eyes apart. Then the
   width of the jaw at the mouth: `jaw_w` tapers the whole lower face, mouth included (at -0.2 it starts to pinch below the ears).
   `chin_w` only narrows the chin, and past about -0.15 it dents the jaw.
