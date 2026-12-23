@@ -181,9 +181,9 @@ Body mass and clipping:
 - Fix target warnings (thighs overlapping, hips too narrow, chest into the arms) before applying. They only check ratios:
   after applying, also run `scripts/clip_test.py` (see "Tests for each step").
 - **Ribcage and breasts are separate**: `underbust_w` / `underbust_d` are the ribcage right below the breasts, `breast_out` is how far the
-  breasts stand out from it (the cup), `breast_w` the width of one breast, and `breast_h` its height from the fold up. `bust_w` is only the front outline at their height. Never
-  use the ribcage to make a character bustier: the back grows too. In the front view `breast_out` can't be measured: estimate it, and
+  breasts stand out from it (the cup), `breast_w` the width of one breast, and `breast_h` its height from the fold up. `bust_w` is only the front outline at their height. Never use `bust_w` to make a character bustier: the back grows too. In the front view `breast_out` can't be measured: estimate it, and
   let the user judge it from the side. The base model's is small (2 cm), so its changes are big percentages.
+- If `torso_length` changes, read `bust_height` and `waist_height` from the image too, or they stay at the base model's height.
 - `high_hip_w` is halfway between the waist and the hip joints: raise it if the hips flare right below the waist.
 - **The bare body has to look right on its own.** Never shape it after folded or loose cloth, and never accept a dent or a bump because
   the clothes will cover it. Where clothes hide the body, estimate a smooth, natural curve between the parts that show, and mark the row in
