@@ -24,6 +24,8 @@ GAP = 0.004  # meters kept between each inner thigh and the middle
 OFFSETS = {"torso_length", "waist_height", "bust_height", "chin_to_shoulders"}
 FIXED = {"hips_w", "hips_d", "hips_height"}
 BREASTS = {"breast_out", "breast_w"}
+DENT = 15  # degrees the skin can bend more than in the base model, between two faces
+EVEN = 12  # rounds of evening out the change between neighboring vertices
 
 
 def smooth(x, nodes):
@@ -41,7 +43,7 @@ class Shape:
     def __init__(self, model, weights, base, leg):
         self.m, self.w, self.base, self.leg = model, weights, base, leg
         self.co, self.j = model.co.copy(), dict(model.joints)
-        self.under = model.underbust_z
+        self.marks, self.under = model.marks, model.marks["underbust"]
         # Depth center of the trunk. It starts at the hip joints so the pelvis and the thighs scale around the same line
         spine = [self.j[b] for b in ("thigh.r", "spine.1", "spine.2", "spine.3", "spine.4", "kneck", "head")]
         spine = sorted((p for p in spine if p[Z] >= spine[0][Z]), key=lambda p: p[Z])
@@ -52,8 +54,8 @@ class Shape:
         head, neck = self.j["head"][Z], (self.j["kneck"][Z] + self.j["head"][Z]) / 2
         at = lambda row: hip + self.base[row] * self.leg
         z = v[:, Z]
-        w = smooth(z, {at("hips_height"): p["hips_w"], hip: p["hips_w"], at("waist_height"): p["waist_w"], self.under: p["underbust_w"],
-                       at("bust_height"): p["bust_w"], sh: p["shoulder_joints_w"], neck: p["neck_w"]})
+        w = smooth(z, {at("hips_height"): p["hips_w"], hip: p["hips_w"], at("waist_height"): p["waist_w"],
+                       self.under: p["underbust_w"], at("bust_height"): p["bust_w"], sh: p["shoulder_joints_w"], neck: p["neck_w"]})
         d = smooth(z, {at("hips_height"): p["hips_d"], hip: p["hips_d"], at("waist_height"): p["waist_d"],
                        self.under: p["underbust_d"], sh: (p["underbust_d"] + p["neck_d"]) / 2, neck: p["neck_d"]})
         dz = smooth(z, {hip: 0, at("waist_height"): p["waist_height"], at("bust_height"): p["bust_height"],
@@ -79,6 +81,27 @@ class Shape:
             for axis in (X, Z):
                 out[:, axis] += t * (p["breast_w"] - 1) * r[:, axis]
         return out
+
+    def flare(self, co, p):
+        """Widen the high hip after the bones' maps: one curve over pelvis and thighs together, or their border would dent."""
+        hip = self.j["thigh.r"][Z]
+        waist = self.trunk(np.array([[0, 0, self.marks["waist"]]]), p)[0, Z]
+        low, middle = hip + self.base["hips_height"] * self.leg, (hip + waist) / 2
+        t = np.clip(np.where(co[:, Z] > middle, (co[:, Z] - middle) / (waist - middle), (middle - co[:, Z]) / (middle - low)), 0, 1)
+        co[:, X] *= 1 + (p["high_hip_w"] - 1) * (1 + np.cos(np.pi * t)) / 2
+
+    def even(self, co):
+        """Average the change of every vertex with its neighbors', so two bones' maps don't leave a seam. The base's own detail stays."""
+        if not hasattr(self, "soft"):
+            limbs = ("head", "forearm", "hand", "palm", "thumb", "index", "middle", "ring", "pinky", "shin", "foot", "toe")
+            self.soft = ~np.any([np.char.startswith(self.m.group, n) for n in limbs], axis=0)
+            self.count = np.maximum(np.bincount(self.m.edges.ravel(), minlength=len(co)), 1)
+        a, b = self.m.edges.T
+        change = co - self.co
+        for _ in range(EVEN):
+            near = np.stack([np.bincount(a, change[b, k], len(co)) + np.bincount(b, change[a, k], len(co)) for k in (X, Y, Z)], axis=1)
+            change[self.soft] = (change / 2 + near / self.count[:, None] / 2)[self.soft]
+        return self.co + change
 
     def limb(self, v, a, b, new_a, stretch, wide, deep, shift=None):
         """Bone from joint a to joint b, moved to new_a. wide/deep: {position along the bone, 0-1: factor}."""
@@ -164,11 +187,33 @@ class Shape:
         co, start = np.zeros_like(self.co), self.breasts(p)
         for b, (index, weight) in self.w.items():
             co[index] += maps[b](start[index]) * weight[:, None]
+        self.flare(co, p)
+        co = self.even(co)
         # Keep the soles on the same floor
         dz = self.co[:, Z].min() - co[:, Z].min()
         co[:, Z] += dz
         bones = self.maps(p, skin=False)
         return co, {b: (lambda v, f=f: f(np.asarray(v)[None, :])[0] + [0, 0, dz]) for b, f in bones.items()}
+
+
+def sharpest(ob, model, old, new):
+    """(degrees, place) of the skin's edge that bends the most compared with the base. Not under the jaw: neck and chin do meet there."""
+    skin, sides = ob.data.materials.find("Skin"), {}
+    faces = [tuple(p.vertices) for p in ob.data.polygons if p.material_index == skin]
+    for i, f in enumerate(faces):
+        for edge in zip(f, f[1:] + f[:1]):
+            sides.setdefault(tuple(sorted(edge)), []).append(i)
+    edges, pair = (np.array(x) for x in zip(*((e, s) for e, s in sides.items() if len(s) == 2)))
+    first, second, third, last = (np.array([f[i] for f in faces]) for i in (0, 1, 2, -1))
+
+    def bend(co):
+        n = np.cross(co[third] - co[first], co[last] - co[second])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+        return np.degrees(np.arccos(np.clip((n[pair[:, 0]] * n[pair[:, 1]]).sum(axis=1), -1, 1)))
+    long = np.linalg.norm(new[edges[:, 0]] - new[edges[:, 1]], axis=1) > 0.006  # tiny faces turn easily, and it doesn't show
+    more = (bend(new) - bend(old)) * (long & ~np.isin(model.group[edges], ["kneck", "head"]).any(axis=1))
+    i = more.argmax()
+    return more[i], f"{model.group[edges[i, 0]]} {new[edges[i, 0]].round(2).tolist()}"
 
 
 def read_weights(ob):
@@ -239,13 +284,14 @@ def main():
     j = model.joint
     leg = np.linalg.norm(j("shin.r") - j("thigh.r")) + np.linalg.norm(j("foot.r") - j("shin.r"))
     shape = Shape(model, weights, base, leg)
-    p = {r: 1.0 if r in BREASTS else (target[r] - base[r]) * leg if r in OFFSETS else target[r] / base[r] for r in base}
+    p = {r: 1.0 if r in BREASTS | {"high_hip_w"} else (target[r] - base[r]) * leg if r in OFFSETS else target[r] / base[r] for r in base}
 
     # First everything else, then only the breasts: solved together, each one would correct the other's changes
     for rows in [set(p) - FIXED - BREASTS] * ROUNDS + [BREASTS] * ROUNDS:
         model.co, move = shape.deform(p)
         model.joints = {b: move[b](v) for b, v in shape.j.items()}
-        model.underbust_z = move["spine.3"]([0, 0, shape.under])[Z]  # the same place of the body in every round
+        # Follow the same places of the body in every round: found again, they'd jump when two widths are close
+        model.marks = {n: move["spine.3"]([0, 0, z])[Z] for n, z in shape.marks.items()}
         got = measure(model)
         for r in rows:
             if r in OFFSETS:
@@ -260,6 +306,17 @@ def main():
         print(f"{r:20}{base[r]:8.3f}{target[r]:8.3f}{got[r]:8.3f}{'  <-- off by more than 3%' if off else ''}")
     crossed = (np.sign(shape.co[:, X]) * model.co[:, X] < -0.001) & (abs(shape.co[:, X]) > 0.001)
     print(f"Vertices that crossed to the other side: {crossed.sum()}")
+
+    old, new = (co[model.edges[:, 1]] - co[model.edges[:, 0]] for co in (shape.co, model.co))
+    folded = ((old * new).sum(axis=1) < 0) & (np.linalg.norm(old, axis=1) > 0.004)  # tiny edges turn around harmlessly
+    print(f"Folded edges: {folded.sum()}")
+    if folded.any():
+        raise SystemExit("The mesh folds over itself: not saved. Check the rows marked above")
+
+    worst, where = sharpest(ob, model, shape.co, model.co)
+    print(f"Sharpest new crease: {worst:.0f} degrees, at {where}")
+    if worst > DENT:
+        raise SystemExit("The body has a dent or a corner there: not saved. Change the rows around it")
 
     inverse = np.array(ob.matrix_world.inverted())
     ob.data.vertices.foreach_set("co", (model.co @ inverse[:3, :3].T + inverse[:3, 3]).astype(np.float32).ravel())

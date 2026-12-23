@@ -10,6 +10,7 @@ Every value is a ratio to the leg length (hip joint to knee joint to ankle joint
 *_w is the width seen from the front, *_d the depth seen from the side. Limbs are measured on the right side.
 The chest has three independent parts: underbust_* is the ribcage right below the breasts, breast_out how far the breasts stand
 out from it, and breast_w the width of one breast at half that distance. bust_w is the whole outline at their height.
+high_hip_w is halfway between the hip joints and the waist: how early the hips flare.
 """
 import json
 from pathlib import Path
@@ -24,7 +25,7 @@ X, Y, Z = 0, 1, 2
 
 
 class Model:
-    underbust_z = None  # height of the fold under the breasts: measure() finds it, unless it's already set
+    marks = None  # heights of the waist, the fold under the breasts and the bust: measure() finds them, unless they're already set
 
     def __init__(self, mesh="BaseMesh", armature="armature"):
         ob, self.arm = bpy.data.objects[mesh], bpy.data.objects[armature]
@@ -95,24 +96,30 @@ def measure(m):
     w, d = (np.array([np.ptp(c[:, a]) if len(c) else 0 for c in cuts]) for a in (X, Y))
     f = (levels - hip[Z]) / (sh[Z] - hip[Z])  # 0 = hip joints, 1 = shoulder joints
     pick = lambda values, lo, hi, best: int(best(np.where((f > lo) & (f < hi), values, np.nan)))
-    bust, waist, hips = (pick(d, 0.5, 0.9, np.nanargmax), pick(w, 0.15, 0.6, np.nanargmin),
-                         pick(w, -1, 0.15, np.nanargmax))
-    for name, i in (("bust", bust), ("waist", waist), ("hips", hips)):
-        r[f"{name}_height"] = levels[i] - hip[Z]
-        r[f"{name}_w"], r[f"{name}_d"] = w[i], d[i]
+    if m.marks is None:
+        bust, waist = pick(d, 0.5, 0.9, np.nanargmax), pick(w, 0.15, 0.6, np.nanargmin)
+        # The fold under the breasts: where the front moves forward the fastest between the waist and the bust
+        front = np.array([c[:, Y].min() if len(c) else 0 for c in cuts])
+        fold = waist + int(np.argmax(front[waist:bust - 3] - front[waist + 4:bust + 1]))
+        m.marks = {"waist": levels[waist], "underbust": levels[fold], "bust": levels[bust]}
+    at = {n: m.section(np.array([0, 0, z]), np.array([0, 0, 1.0]), torso) for n, z in m.marks.items()}
+    hips = pick(w, -1, 0.15, np.nanargmax)
+    at["hips"] = cuts[hips]
+    for name, z in (("bust", m.marks["bust"]), ("waist", m.marks["waist"]), ("hips", levels[hips])):
+        r[f"{name}_height"] = z - hip[Z]
+        r[f"{name}_w"], r[f"{name}_d"] = np.ptp(at[name][:, X]), np.ptp(at[name][:, Y])
+    middle = m.section(np.array([0, 0, (hip[Z] + m.marks["waist"]) / 2]), np.array([0, 0, 1.0]), torso)
+    r["high_hip_w"] = np.ptp(middle[:, X])
     del r["bust_d"]  # ribcage and breasts together: measured apart below
 
-    # The fold under the breasts: where the front moves forward the fastest between the waist and the bust
-    front = np.array([c[:, Y].min() if len(c) else 0 for c in cuts])
-    if m.underbust_z is None:
-        m.underbust_z = levels[waist + int(np.argmax(front[waist:bust - 3] - front[waist + 4:bust + 1]))]
-    under, c = m.section(np.array([0, 0, m.underbust_z]), np.array([0, 0, 1.0]), torso), cuts[bust]
+    under, c = at["underbust"], at["bust"]
+    rib, tip = under[:, Y].min(), c[:, Y].min()
     r["underbust_w"], r["underbust_d"] = np.ptp(under[:, X]), np.ptp(under[:, Y])
-    r["breast_out"] = under[:, Y].min() - front[bust]
+    r["breast_out"] = rib - tip
     c = c[(c[:, X] < 0) & (c[:, Y] < (c[:, Y].min() + c[:, Y].max()) / 2)]
     c = c[np.argsort(-c[:, X])]
     xs = np.linspace(0, -c[:, X].min(), 400)
-    r["breast_w"] = np.ptp(xs[np.interp(xs, -c[:, X], c[:, Y]) < (under[:, Y].min() + front[bust]) / 2])
+    r["breast_w"] = np.ptp(xs[np.interp(xs, -c[:, X], c[:, Y]) < (rib + tip) / 2])
 
     # Limbs: cuts perpendicular to the bone. Arms are horizontal in the rest pose: their front width is vertical
     def limb(name, a, b, t, mask, axis):

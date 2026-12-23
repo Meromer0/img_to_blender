@@ -10,11 +10,13 @@ Reads temp/<name>/outline.json, read by eye from the image, in its pixels:
   scale       optional, for compare_measures.py: "leg" (hip-knee-ankle, the default) or "sole" (hip to sole)
   heel        how much the shoes raise the model, in meters (0 without heels). Until the shoes are built, the floor goes down by it
   limits      optional {"width": 0.05, "height": 0.02, "scale": 0.05}: how far a row can be off, the last one in compare_measures.py
-  rows        left and right edge at one height. "part": torso, hair, leg.r, leg.l, arm.r or arm.l (the character's sides).
-              Leave out what can't be seen: it isn't checked
+  rows        left and right edge at one height. "part": body (all but the head), torso, hair, leg.r, leg.l, arm.r or arm.l (the character's sides).
+              Leave out what can't be seen: it isn't checked.
+              "clothes": true if the edge is loose or folded cloth, not the body: it isn't checked until the model is dressed
 
 It never reads measures.json, so a mistake there shows up here. Widths fail when they're off by more than the
-"width" limit, and joint heights by more than "height", a fraction of the total height. Arms are skipped in the T-pose.
+"width" limit, and joint heights by more than "height", a fraction of the total height. A model in the T-pose is compared with its arms
+lowered, so the shoulders can be checked ("body"), but not the elbows and wrists.
 Writes temp/<name>/<step>_outline.png: the image, the image with the model's outline, and the model's silhouette.
 Exits with an error if a row fails.
 """
@@ -26,7 +28,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from clip_test import posed
+from clip_test import POSES, posed, set_pose
 from measure_model import ARM, ROOT, X, Z
 
 LIMITS = {"width": 0.05, "height": 0.02}  # defaults, not facts: tune them in outline.json
@@ -40,6 +42,8 @@ def in_part(groups, part, body):
     base = np.array([g.rsplit(".", 1)[0] if g.endswith((".l", ".r")) else g for g in groups])
     if part == "torso":
         return ~np.isin(base, list(ARM | {"head"}))
+    if part == "body":
+        return base != "head"
     if part == "hair":
         return (base == "head") & (not body)
     kind, side = part.split(".")
@@ -132,14 +136,16 @@ def main():
     arm = bpy.data.objects["armature"]
     arm.data.pose_position = "POSE"
     bpy.context.view_layer.update()
+    joint = lambda b: np.array(arm.matrix_world @ arm.pose.bones[b].head)
+    shoulder, hand = joint("upperarm.l"), joint("hand.l")
+    posed_arms = shoulder[Z] - hand[Z] > 0.5 * np.linalg.norm(shoulder - hand)  # more than 30 degrees below level
+    if not posed_arms:
+        set_pose(arm, POSES["arms_down"])
     parts = pieces(arm)
     body = next(p for p in parts if p[0])
     floor = min(p[1][:, Z].min() for p in parts) - (0 if "standing" in arm else sheet.get("heel", 0))
     limits = LIMITS | sheet.get("limits", {})
     height = body[1][body[2] == "head"][:, Z].max() - floor
-    joint = lambda b: np.array(arm.matrix_world @ arm.pose.bones[b].head)
-    shoulder, hand = joint("upperarm.l"), joint("hand.l")
-    posed_arms = shoulder[Z] - hand[Z] > 0.5 * np.linalg.norm(shoulder - hand)  # more than 30 degrees below level
 
     bad = []
     print(f"{'row':18}{'image':>8}{'model':>8}{'off':>8}   (fractions of the total height)")
@@ -151,6 +157,9 @@ def main():
         print(f"{label:18}{want:8.3f}{got:8.3f}{off:+8.1%}{'  <-- FAILS' if failed else ''}")
 
     for label, r in sheet["rows"].items():
+        if r.get("clothes") and not arm.get("dressed"):
+            print(f"{label:18}  not checked: the image shows clothes there, and the model isn't dressed")
+            continue
         got = None if r["part"].startswith("arm") and not posed_arms else \
             width(parts, r["part"], floor + (sheet["sole"] - r["y"]) / tall * height)
         if got is None:

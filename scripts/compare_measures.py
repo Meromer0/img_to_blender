@@ -9,7 +9,7 @@ px: pixels of the original image, null = no data. Optional "change": the value a
 the reading, relative to the base model (-0.1 = 10% smaller, 0 = keep the base's); it wins over px. Bone lengths and joint widths come from temp/<name>/pose_fixed.json
 (or pose.json) unless the sheet gives them. temp/<name>/outline.json (format in compare_outline.py) gives a second scale: the
 raw readings are compared as fractions of the total height too, and "scale": "sole" measures the leg from hip to sole. A missing depth (*_d) follows its width, and a missing
-underbust_w follows bust_w; anything else keeps the base's value.
+underbust_w follows bust_w, and high_hip_w the waist and the hips; anything else keeps the base's value.
 """
 import json
 import math
@@ -82,6 +82,8 @@ def targets(base, sheet, pose, leg):
             out[row] = pose[row] / leg, "pose"
         elif (row.endswith("_d") or row == "underbust_w") and width in out and out[width][1] != "base":
             out[row] = base_value * out[width][0] / base[width], "follows width"
+        elif row == "high_hip_w":
+            out[row] = base_value * sum(out[r][0] / base[r] for r in ("waist_w", "hips_w")) / 2, "between waist and hips"
         else:
             out[row] = base_value, "base"
     return out

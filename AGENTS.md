@@ -88,7 +88,7 @@ In this order.
 
 | Step | Measure | Look (body covered until dressed) | Clipping |
 |---|---|---|---|
-| 1. Body and skin color | Table printed by `apply_measures.py`; `Skin` color against the image's lit skin | `step1_body.png` | `clip_test.py` |
+| 1. Body and skin color | **Required: `compare_outline.py`, with every row it can check passing.** Table printed by `apply_measures.py`; `Skin` color against the image's lit skin | **Required: `step1_outline.png`**, the model's outline over the image. `step1_body.png`, with the side view for the bust and other depths | `clip_test.py` |
 | 2. Face and eyes | Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only head rows may change (they use the nose tip as reference) | `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
 | 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
 | 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
@@ -116,14 +116,14 @@ also run:
   image, never saves the `.blend`, and exits with an error if a row fails.
 - **A failed row stops the work**: fix it, or show it to the user with the reason. Don't loosen a limit to make it pass.
 - Known differences: before step 4 the body is compared with a dressed image, and before step 5 the T-pose is compared with a posed
-  one, so legs together or foreshortened change the hips, thighs and knee height. Say which rows this affects. In step 5 there's
+  one (with its arms lowered), so legs together or foreshortened change the hips, thighs and knee height. Say which rows this affects. In step 5 there's
   no such excuse.
 - It doesn't check colors, the face or the depth. Compare the skin with the image in light and in shadow, and the face by landmarks (eye
   line, eye size and spacing, nose, mouth, chin), by eye.
 
 ### Approval after each step
 
-1. Run the step's tests and `compare_outline.py`, again for everything the earlier steps got right: hair, clothes and pose can undo it.
+1. Run the step's tests and `compare_outline.py` (step 1 isn't finished without its outline image), again for everything the earlier steps got right: hair, clothes and pose can undo it.
 2. Look at the overlay. Describe the model's shape in a few words, then the image's, and compare them.
 3. Show the user the overlay, the step image, the rows that failed or couldn't be checked, and **the three worst differences from the
    image, even if everything passed**. "Looks right" isn't a result.
@@ -176,9 +176,11 @@ Body mass and clipping:
   breasts stand out from it (the cup), and `breast_w` the width of one breast. `bust_w` is only the front outline at their height. Never
   use the ribcage to make a character bustier: the back grows too. In the front view `breast_out` can't be measured: estimate it, and
   let the user judge it from the side. The base model's is small (2 cm), so its changes are big percentages.
+- `high_hip_w` is halfway between the waist and the hip joints: raise it if the hips flare right below the waist.
+- **The bare body has to look right on its own.** Never shape it after folded or loose cloth, and never accept a dent or a bump because
+  the clothes will cover it. Where clothes hide the body, estimate a smooth, natural curve between the parts that show, and mark the row in
+  `outline.json` with `"clothes": true`: it's compared once the model is dressed.
 - Fuller breasts work well (tested up to +150%). Smaller ones flatten in the middle first, so `breast_w` misses its target.
-- `bust_height` and `bust_w` are read where the chest is deepest. A fuller cup can move that point by about 1 cm, so they can be marked in
-  the table without the ribcage having changed.
 - Blend changes between neighboring sections; don't scale one ring of the body on its own.
 - The model's ankle joint is very low (about 5 cm from the floor), so its shin looks long next to an image's. Don't take
   a small thigh/shin difference as a feature of the character.
@@ -197,7 +199,8 @@ after the user agrees on the table, with the copy closed in Blender (use the ful
 - To change a proportion, edit `measures.json` and run it again. The original shape is stored in the copy (`base_shape` in
   the mesh, `base_bones` in the armature), and each run starts from it. **A new run discards any other edit to the
   vertices or bones**, so finish the proportions before the face.
-- It stops if the mesh has shape keys.
+- It stops if the mesh has shape keys, and doesn't save if the result folds over itself or the body have a dent anywhere (like in the hips). The outline
+  check can't see that: look at the side view too.
 - It prints base, target and result, marks rows off by more than 3%, and counts vertices that crossed to the other side of
   the body (should be 0). To check the saved file, run `measure_model.py` on it.
 - `hips_height` isn't supported, and `hips_w` / `hips_d` only guide the pelvis, because the thighs make most of the hip
