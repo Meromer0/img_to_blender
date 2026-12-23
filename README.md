@@ -52,8 +52,10 @@ blender --background assets/models/<name>.blend --python-exit-code 1 --python sc
 **Checking each step**
 - `apply_measures.py` prints the base, target and result of each measure and marks the ones off by more than 3%. The hip outline is only approximate, because it mostly comes from the thighs. The ribcage and the breasts are separate measures, so one can change without the other.
 - `scripts/render_check.py` renders the front, side and back next to the reference image into `temp/<name>/`, with the body covered in a flat color until the character has clothes.
-- `scripts/compare_outline.py`, used in steps 1 and 5, compares the model's widths and joint heights with the image, as fractions of the total height, and draws the model's outline over the image, with the arms and legs on top in their own colors. A circle drawn over a breast in the image (`breasts`) checks its size and height too, as if it were a sphere. It reads the image's edges from `temp/<name>/outline.json`, not from the values the model was built with, so it also catches mistakes in those. If that file says how the character stands (`pose`), the model is turned the same way for the comparison.
+- Every step has its own outline script. `scripts/compare_body.py`, used in step 1, compares the model's widths and joint heights with the image, as fractions of the total height, and draws the model's outline over the image, with the arms and legs on top in their own colors. A circle drawn over a breast in the image (`breasts`) checks its size and height too, as if it were a sphere. It reads the image's edges from `temp/<name>/outline.json`, not from the values the model was built with, so it also catches mistakes in those. If that file says how the character stands (`pose`), the model is turned the same way for the comparison.
 - `scripts/compare_face.py`, used in step 2, compares the eyes, irises, eyebrows, nose, mouth, ears and the edge of the face with the image, with the model's head turned the same way, and draws the model's lines over the image. It reads the image's lines from `temp/<name>/face_outline.json`.
+- `scripts/compare_hair.py` (step 3) and `scripts/compare_clothes.py` (step 4) compare the shape of the hair and of each garment with the image: their edges, and how much of the two shapes overlaps. They read the image's lines from `hair_outline.json` and `clothes_outline.json`, in `temp/<name>/`.
+- `scripts/compare_pose.py` (step 5) runs the four scripts above on the finished character, and draws all their lines in one image.
 - `scripts/clip_test.py` poses the model and counts the faces that go through each other.
 
 `utility_remove_background.json` is a ComfyUI workflow that removes the background of a reference image, for when it gets in
@@ -110,7 +112,7 @@ in T-pose and facing -Y.
 
   Use `python.exe` rather than `blender-mcp.exe`, which stops working if its folder is moved.
 - Reference images in `refs/`, named `<name>_ref.jpg` (not committed: bring your own).
-- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `apply_pose.py`, `render_check.py`, `compare_outline.py`, `compare_face.py` and `clip_test.py` use Blender's bundled Python).
+- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `apply_pose.py`, `render_check.py`, `compare_body.py`, `compare_face.py`, `compare_hair.py`, `compare_clothes.py`, `compare_pose.py` and `clip_test.py` use Blender's bundled Python).
 - ComfyUI running with the SDPose model and nodes, and a `.env` copied from `.env.example` with your ComfyUI address and
   output folder.
 

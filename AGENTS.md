@@ -88,11 +88,11 @@ In this order.
 
 | Step | Measure | Look (body covered until dressed) | Clipping |
 |---|---|---|---|
-| 1. Body and skin color | **Required: `compare_outline.py`, with every row it can check passing.** Table printed by `apply_measures.py`; `Skin` color against the image's lit skin | **Required: `step1_outline.png`**, the model's outline over the image. `step1_body.png`, with the side view for the bust and other depths | `clip_test.py` |
+| 1. Body and skin color | **Required: `compare_body.py`, with every row it can check passing.** Table printed by `apply_measures.py`; `Skin` color against the image's lit skin | **Required: `step1_outline.png`**, the model's outline over the image. `step1_body.png`, with the side view for the bust and other depths | `clip_test.py` |
 | 2. Face and eyes | **Required: `compare_face.py`**, with every row passing or shown to the user with the reason. Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only `head_d` may change (it includes the nose) | **Required: `step2_face_outline.png`**, the lines of the face over the image. `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
-| 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
-| 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
-| 5. Pose | **Required: `compare_outline.py`, with every row it can check passing.** Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | **Required: `step5_outline.png`.** `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
+| 3. Hair and head accessories | **Required: `compare_hair.py`**, with every row passing or shown to the user with the reason. Heights and widths printed by `apply_hair.py`, against the image | **Required: `step3_hair_outline.png`**, the line of the hair over the image. `step3_hair.png`: head close-up, with the back | `clip_test.py`, after every change of the hair, plus what `apply_hair.py` prints: skin and blindfold, all 0. Also look at the arms of the image's pose, e.g. a raised hand through long hair |
+| 4. Clothes and accessories | **Required for every group: `compare_clothes.py`**, with every row passing or shown to the user with the reason. Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | **Required: `step4_clothes_outline.png`**, the line of the clothes over the image. `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
+| 5. Pose | **Required: `compare_pose.py`**, which runs the four other outline scripts, with every row passing or shown to the user with the reason. Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | **Required: `step5_all_outline.png`**, the lines of the body, face, hair and clothes together. `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
 | 6. Details (optional) | Tables printed by the script that was run again; every other mesh unchanged | `step6_details.png`. Also close-ups of each detail, e.g. both hands and the skirt, from two angles (by hand: no script yet) | `clip_test.py`: compare every pose with the counts from before. In `final_pose`, hands and cuffs against the skirt still 0 |
 
 `scripts/clip_test.py` poses the model (arms down, legs bent), counts faces that go through each other, and writes
@@ -106,9 +106,19 @@ the arms down, 60 with the legs bent. Contact between faces less than 5 cm apart
 ### Compare with the image, not with our own values
 
 The tables printed by the `apply_*.py` scripts only prove that the values were applied, not that they were right. Compare every step
-with the image. **In steps 1 and 5 only**, that includes the outline check (the other steps don't change what it measures):
+with the image. **Every step has its own outline script, and isn't finished without running it and showing its image:**
 
-`blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_outline.py -- refs/<name>_ref.jpg <step>`
+| Step | Script | Reads from `temp/<name>/` | Image | Lines |
+|---|---|---|---|---|
+| 1. Body | `compare_body.py` | `outline.json` | `step1_outline.png` | body magenta, arms blue, legs green |
+| 2. Face | `compare_face.py` | `face_outline.json` | `step2_face_outline.png` | one color per feature |
+| 3. Hair | `compare_hair.py` | `hair_outline.json` | `step3_hair_outline.png` | hair cyan |
+| 4. Clothes | `compare_clothes.py` | `clothes_outline.json` | `step4_clothes_outline.png` | clothes yellow |
+| 5. Pose | `compare_pose.py`: runs the other four | all of them | `step5_all_outline.png`, plus one from each script | all of them, together |
+
+All of them run like this one. The next points are about the body:
+
+`blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_body.py -- refs/<name>_ref.jpg <step>`
 
 - It reads `temp/<name>/outline.json` (format in its docstring), never `measures.json`. Write that file before the measures table,
   because `compare_measures.py` takes its second scale from it.
@@ -152,9 +162,20 @@ In step 2, after every run of `apply_face.py`:
 - A drawing doesn't follow perspective, so some rows may not pass (usually the nose sideways, or very big eyes). Don't deform the face for
   them: show them to the user with the reason. It can't show depth: judge the nose and the cheeks from the side.
 
+### Compare the hair and the clothes with the image
+
+After every run of `apply_hair.py` (step 3) or of a group of `apply_clothes.py` (step 4), with `compare_hair.py` or `compare_clothes.py`:
+
+- Trace the image first, in `hair_outline.json` or `clothes_outline.json` (format in the docstring of `compare_hair.py`): closed lines around what
+  can be seen of the hair, or of each garment. Put what covers them and isn't built yet (e.g. a staff) in `hidden`.
+- They compare the four edges and the overlap of the two shapes. **The overlap matters most**: thin, separate locks passed the four edges with an
+  overlap of 48%.
+- The hair is matched by the face, and the clothes by the shoulders, so a rough pose affects the clothes more. Say which rows it affects.
+- As with the face, try small angle variations before blaming the shape, and then check that it makes sense in 3D from the side and the back.
+
 ### Approval after each step
 
-1. Run the step's tests from the table. Steps 1 and 5 aren't finished without their outline image.
+1. Run **all** the step's tests from the table, and again after the last change. Steps 1 to 5 aren't finished without their outline image.
 2. Look at the step image next to the reference (in steps 1 and 5, also the overlay). Describe the model's shape in a few words, then
    the image's, and compare them.
 3. Show the user the step image (and the overlay, if there is one), the rows that failed or couldn't be checked, and **the three worst differences from the

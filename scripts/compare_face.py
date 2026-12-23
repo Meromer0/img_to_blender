@@ -41,7 +41,7 @@ from mathutils.interpolate import poly_3d_calc
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from apply_face import IRIS, LIPS_DOWN, LOOK, MOUTH_AT, MOUTH_HALF
-from compare_outline import grow, pixels
+from compare_body import grow, pixels
 from measure_model import ROOT, X, Y, Z, Model
 
 LIMITS = {"place": 0.02, "size": 0.1}  # defaults, not facts: tune them in face_outline.json

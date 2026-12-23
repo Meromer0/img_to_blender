@@ -25,6 +25,7 @@ Reads temp/<name>/face.json. Every row is optional:
   iris_dark: color of the top of the iris and of the ring around it; adds highlights too
   iris_size: radius of the iris in meters (the base one is 0.0095). Paints the whole eye on the front of the eyeball, at the
              same place on both sides (the base's right iris is 4 mm too close to the nose); needs iris_dark
+  iris_light: color of the light at the bottom of the iris (light blue by default); needs iris_size
   gaze: [x, z] in meters: moves both irises, to look at the viewer when the head is turned. +x is the character's left
   soft: 0 to 1: smooths the skin below the eyes, the bridge of the nose and the cheeks. The eyelids and the lips stay
   navel: {"z": height in the T-pose, "color", "lines": optional color of the soft lines of the abdomen}
@@ -280,7 +281,7 @@ def flat_eyes(ob, p):
     iris = spot(0, 0, 1)
     inside = lambda mask: calc("MULTIPLY", mask, iris)
     layer(iris, p["iris"])
-    layer(calc("MULTIPLY", inside(spot(0, -0.62, 0.62, 0.36, 0.004)), 0.55), "#D8F6FF")  # light from below
+    layer(calc("MULTIPLY", inside(spot(0, -0.62, 0.62, 0.36, 0.004)), 0.55), p.get("iris_light", "#D8F6FF"))  # light from below
     layer(inside(clamp(calc("ADD", calc("DIVIDE", dz, 1.1 * size), 0.3))), p["iris_dark"])
     layer(calc("SUBTRACT", iris, spot(0, 0, 0.88, blur=0.0010)), p["iris_dark"])
     layer(spot(0, 0.05, 0.40, 0.46, 0.0010), "#081230")
@@ -377,7 +378,7 @@ def main():
     if path.name != f"{name}.blend" or path.parent.name != "models":
         raise SystemExit(f"Open assets/models/{name}.blend, not {path}")
     p = json.loads((ROOT / "temp" / name / "face.json").read_text(encoding="utf-8"))
-    unknown = set(p) - {"nose_to_chin", "mouth_w", "lips_h", "nose_size", "chin_w", "lips", "mole", "mole_color", "iris", "eye_w", "eye_h", "smile", "brows", "lashes", "iris_dark", "navel", "iris_size", "gaze", "soft", "brow_line", "lash_flicks", "cheeks", "jaw_w", "brows_h", "eye_out", "nose_w", "nose_out", "nose_bridge", "nose_tip", "nostrils", "nose_marks"}
+    unknown = set(p) - {"nose_to_chin", "mouth_w", "lips_h", "nose_size", "chin_w", "lips", "mole", "mole_color", "iris", "eye_w", "eye_h", "smile", "brows", "lashes", "iris_dark", "navel", "iris_size", "iris_light", "gaze", "soft", "brow_line", "lash_flicks", "cheeks", "jaw_w", "brows_h", "eye_out", "nose_w", "nose_out", "nose_bridge", "nose_tip", "nostrils", "nose_marks"}
     if unknown:
         raise SystemExit(f"Unknown rows in face.json: {unknown}")
     ob = bpy.data.objects["BaseMesh"]

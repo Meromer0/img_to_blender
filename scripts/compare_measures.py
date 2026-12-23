@@ -7,7 +7,7 @@ Reads base_measures.json (ratios to the leg length, see measure_model.py) and te
 
 px: pixels of the original image, null = no data. Optional "change": the value agreed with the user when it differs from
 the reading, relative to the base model (-0.1 = 10% smaller, 0 = keep the base's); it wins over px. Bone lengths and joint widths come from temp/<name>/pose_fixed.json
-(or pose.json) unless the sheet gives them. temp/<name>/outline.json (format in compare_outline.py) gives a second scale: the
+(or pose.json) unless the sheet gives them. temp/<name>/outline.json (format in compare_body.py) gives a second scale: the
 raw readings are compared as fractions of the total height too, and "scale": "sole" measures the leg from hip to sole. A missing depth (*_d) follows its width, and a missing
 underbust_w follows bust_w, and high_hip_w the waist and the hips; anything else keeps the base's value.
 """
@@ -50,7 +50,7 @@ def leg_scale(pose, outline, hip_y, hip_to_sole):
 def scale_warnings(v, base, sheet, pose, outline, hip_y, hip_to_sole):
     """Does the table still match the image when everything is measured against the total height instead of the leg?"""
     if not outline:
-        return ["no outline.json: the scale wasn't checked (see compare_outline.py)"]
+        return ["no outline.json: the scale wasn't checked (see compare_body.py)"]
     tall, out, limit = outline["sole"] - outline["top"], [], outline.get("limits", {}).get("scale", 0.05)
     model = hip_to_sole + v["torso_length"] + v["chin_to_shoulders"] + v["head_height"]
     readings = {"hip to sole": (outline["sole"] - hip_y, hip_to_sole)}

@@ -1,7 +1,7 @@
 """Compare the model's outline with the reference image, as fractions of the total height. Never saves the .blend.
 
-Usage (in steps 1 and 5, before asking for approval):
-  blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_outline.py -- refs/<name>_ref.jpg <step>
+Usage (step 1, and in step 5 through compare_pose.py):
+  blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_body.py -- refs/<name>_ref.jpg <step>
 
 Reads temp/<name>/outline.json, read by eye from the image, in its pixels:
   {"top": 30, "sole": 848, "scale": "sole", "heel": 0.05,
