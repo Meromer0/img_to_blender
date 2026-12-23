@@ -21,12 +21,12 @@ Meters, in the T-pose. |x| is used for x, so pieces are symmetric. Every piece h
             gathers: optional folds fanning out from a point next to the slit: its height "z", count, depth and reach
   sleeve  rows: [[x, radius], ...] (null = follow the arm); pleats: count and depth
   feathers  x and radius of the ring they grow from, count, length [low, high], and angle away from the arm
-  shoe    z: height of the top; offset; toe: how far the point goes past the toes; heel: degrees the foot is tilted.
+  shoe    z: height of the top; offset; toe: how far the point goes past the toes; blunt: higher = rounder toe (2.4); heel: degrees the foot is tilted.
             heel_r: radius of the heel at the floor and at the top. "loose", "outline" and "edge" work like in a shell
             It also stores the tilted feet as the armature's "standing" pose, which every other pose starts from
   strap   belt around the hips: path: [[degrees, z, distance to the skin], ...], w: width, thick; "closed": true for a full turn;
             center: y of its middle; bones: the skin it follows (["spine", "pelvis"]), evened out "even" times;
-            on: name of a strap built before, to move with it
+            on: name of a strap built before, to move with it; leg: x of the middle of the left leg, for a strap around each leg
   buckle  plates on a strap: at: [[degrees, z, tilt], ...], size: [width, height], thick, gap: distance to the skin;
             frame: optional width of the border, for an open buckle with a prong
 "metal": true makes a piece metallic.
@@ -371,10 +371,12 @@ def build_skirt(body, name, p, cols=241, rows=48):
 
 class Hips:
     """The outline of the hips, as cloth pulled tight around them, to hang belts on."""
-    def __init__(self, body, center):
-        self.body, self.center, self.rings = body, np.array([0, center, 0]), {}
+    def __init__(self, body, center, leg=0):
+        self.body, self.center, self.rings = body, np.array([leg, center, 0]), {}
         self.a = np.radians(np.arange(0, 360, 5))
         self.mask = ~np.isin(body.m.group, [g for g in body.names if g.startswith(("upperarm", "forearm", "hand"))])
+        if leg:
+            self.mask &= body.co[:, X] > 0
 
     def ring(self, z):
         if z not in self.rings:
@@ -411,7 +413,7 @@ class Hips:
 
 
 def build_strap(body, name, p):
-    hips, path = Hips(body, p["center"]), [list(q) for q in p["path"]]
+    hips, path = Hips(body, p["center"], p.get("leg", 0)), [list(q) for q in p["path"]]
     if p.get("closed"):  # some points of the next and previous turns keep the seam smooth
         turn = lambda q, d: [q[0] + d, *q[1:]]
         n = len(path)
@@ -432,6 +434,8 @@ def build_strap(body, name, p):
         s = np.repeat(np.concatenate([[0], np.cumsum(step)]), 4)
         flat = np.stack([s, np.tile([-1, -0.85, 0.85, 1], len(line)) * p["w"] / 2], axis=1)
         box = (0, -p["w"] / 2, s[-1], p["w"] / 2)
+    if p.get("leg"):
+        co, faces = both(co, faces)
     return add(body, name, co, faces, hips.weights(co, faces, p), p, flat, box)
 
 
@@ -542,7 +546,7 @@ def build_shoe(body, name, p, cols=48):
     for y in np.linspace(ball + 0.03, point[Y] + 0.001, 40):
         k = max(0, (ball - y) / (ball - point[Y]))
         center = np.array([middle[X] + (point[X] - middle[X]) * k, y, middle[Z] + (point[Z] - middle[Z]) * k])
-        r = shape * (1 - k ** 2.4) if y < ball else np.zeros(cols)
+        r = shape * (1 - k ** p.get("blunt", 2.4)) if y < ball else np.zeros(cols)
         if y > tip[Y] + 0.002:
             r = np.maximum(r, body.reach(center, [0, 1, 0], d, left))
         rings.append(center + d * (r + (p["offset"] + 0.0015 * min(1, (ball + 0.03 - y) / 0.02)) * (1 - k ** 6))[:, None])

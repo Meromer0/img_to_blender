@@ -9,9 +9,15 @@ the skull. Angles are degrees around the head: 0 is the front, + the character's
   streaks              optional [darker, lighter]: fine strands of these colors along every lock
   top, half_width, half_depth   outline of the hair
   hairline             optional: height where the layer below ends over the face (0.56; higher for an open forehead)
-  locks                [{"path": [[angle, height], ...], "w": half width}], from root to tip
+  under                optional: height of the lower end of that layer and the angle where the face opens ([0.09, 62])
+  locks                [{"path": [[angle, height], ...], "w": half width}], from root to tip.
+                       Optional, for long hair: a third value in every point of the path, the radius as a multiple of the
+                       hair's outline; "wave": [size, waves, phase in degrees], size as a fraction of the head height
   fill                 locks from the crown between two angles, for the sides and the back; "tips": lowest and highest tip;
                        "messy": 0 = even locks, 1 = very irregular; "strands": thin loose locks on top
+                       Long hair: "rows" (22), "wave", "out": radius at the tips, "gather": how much the angles close
+                       toward the back at the tips (0.6 keeps them behind the arms)
+  earrings             optional: "at": [x, y, z] of the left one in meters, "r" radius, "color"
   headband             optional: "height" at the front, "w" half width
   blindfold            optional: "bottom" and "top" at the front, "side_drop" how much lower the bottom is at the sides
 
@@ -29,9 +35,9 @@ from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from apply_face import linear
-from measure_model import ROOT, X, Y, Z, Model
+from measure_model import ARM, ROOT, X, Y, Z, Model
 
-PIECES = ("Hair", "HairUnder", "Headband", "Blindfold")
+PIECES = ("Hair", "HairUnder", "Headband", "Blindfold", "Earrings")
 WIDEST = 0.5  # height where the hair is widest
 
 
@@ -44,7 +50,18 @@ class Head:
         high = skull[skull[:, Z] > self.z(0.55)]
         self.mid_y = (high[:, Y].min() + high[:, Y].max()) / 2
         self.m, self.mask = m, m.group == "head"
-        self.trees = [BVHTree.FromPolygons(m.co.tolist(), faces)]
+        self.trees, self.torso = [BVHTree.FromPolygons(m.co.tolist(), faces)], None
+
+    def clear(self, co, gap):
+        """Move the points out of the torso, away from its vertical axis, to `gap` meters from it."""
+        for i in range(len(co) if self.torso else 0):
+            axis = Vector((0, self.mid_y, co[i, Z]))
+            out = Vector(co[i]) - axis
+            far = out.length
+            hit = self.torso.ray_cast(axis + out / far * 0.5, -out / far, 0.5)
+            if hit[0] is not None:
+                co[i] = axis + out / far * max(far, 0.5 - hit[3] + gap)
+        return co
 
     def z(self, h):
         return self.chin + h * self.size
@@ -54,12 +71,12 @@ class Head:
         rise = self.p["top"] - WIDEST
         return math.acos(min(1, (h - WIDEST) / rise)) / (math.pi / 2) if h >= WIDEST else 1 + (WIDEST - h) / WIDEST
 
-    def surface(self, angle, s, lift, tuck=0.32):
+    def surface(self, angle, s, lift, tuck=0.32, out_by=1):
         """Points on the hair surface and their outward normals, kept `lift` meters above it and outside the head."""
         a, t = np.radians(np.asarray(angle, float)), np.asarray(s, float)
         top = np.minimum(t, 1) * math.pi / 2
         low = np.maximum(t - 1, 0)
-        r = np.where(t < 1, np.sin(top), 1 - tuck * low ** 2)
+        r = np.where(t < 1, np.sin(top), 1 - tuck * np.minimum(low, 1.2) ** 2) * out_by
         radii = np.array([self.p["half_width"], self.p["half_depth"]]) * self.size
         z = np.where(t < 1, WIDEST + (self.p["top"] - WIDEST) * np.cos(top), WIDEST - low * WIDEST)
         co = np.stack([np.sin(a) * r * radii[0], self.mid_y - np.cos(a) * r * radii[1], self.z(z)], axis=1)
@@ -94,15 +111,31 @@ def grid(rows, cols, start=0, closed=False):
              start + (r + 1) * cols + c) for r in range(rows - 1) for c in range(cols if closed else cols - 1)]
 
 
-def lock(head, path, half, lift, rows=22, cols=10):
-    """A tapered lock along a path of (angle, height)."""
-    line = spline([(a, head.down(h)) for a, h in path], rows)
-    co, normal = head.surface(line[:, 0], line[:, 1], lift)
-    for _ in range(3):  # iron out the bumps where the head pushed it outward
+def lock(head, path, half, lift, wave=None, cols=10):
+    """A tapered lock along a path of (angle, height) or (angle, height, radius)."""
+    rows = head.p.get("rows", 22)
+    line = spline([(q[0], head.down(q[1]), q[2] if len(q) > 2 else 1) for q in path], rows)
+    co, normal = head.surface(line[:, 0], line[:, 1], lift, out_by=line[:, 2])
+    gap = 0.55 * half * head.size + 0.010
+    co = head.clear(co, gap)
+    for _ in range(12 if head.torso else 3):  # iron out the bumps where the head pushed it outward
         co[1:-1] = (co[:-2] + 2 * co[1:-1] + co[2:]) / 4
     along = np.gradient(co, axis=0)
     side = np.cross(along, normal)
     side /= np.linalg.norm(side, axis=1)[:, None]
+    if wave:
+        size, count, phase = wave
+        u = np.linspace(0, 1, rows)
+        turn = 2 * math.pi * count * u + math.radians(phase)
+        grow = size * head.size * np.clip((u - 0.25) / 0.35, 0, 1)
+        co = co + side * (grow * np.sin(turn))[:, None] + normal * (grow * 0.4 * (1 + np.cos(turn)))[:, None]
+        co = head.clear(co, gap)
+        for _ in range(6 if head.torso else 0):  # smooth, but end outside the body
+            co[1:-1] = (co[:-2] + 2 * co[1:-1] + co[2:]) / 4
+            co = head.clear(co, gap)
+        along = np.gradient(co, axis=0)
+        side = np.cross(along, normal)
+        side /= np.linalg.norm(side, axis=1)[:, None]
     normal = np.cross(side, along)
     normal /= np.linalg.norm(normal, axis=1)[:, None]
     t = np.linspace(0, 1, rows)
@@ -178,8 +211,9 @@ def blindfold(head, p, n=120, rows=19):
 def under(head, cols=72, rows=20):
     """Layer below the locks, open at the face."""
     angle = np.linspace(-180, 180, cols, endpoint=False)
-    opening = np.clip((62 - abs(angle)) / 16, 0, 1)
-    hem = head.down(0.09) + (head.down(head.p.get("hairline", 0.56)) - head.down(0.09)) * opening
+    low, side = head.p.get("under", (0.09, 62))
+    opening = np.clip((side - abs(angle)) / 16, 0, 1)
+    hem = head.down(low) + (head.down(head.p.get("hairline", 0.56)) - head.down(low)) * opening
     v = np.concatenate([head.surface(angle, hem * k, -0.006)[0] for k in np.linspace(0.02, 1, rows)])
     return v, grid(rows, cols, closed=True) + [tuple(range(cols))]
 
@@ -221,7 +255,7 @@ def add(name, shape, color, arm, rough=0.5):
     return ob
 
 
-def strands(ob, color, streaks, rows=22, cols=10):
+def strands(ob, color, streaks, rows, cols=10):
     """Fine strands along the locks: noise stretched from root to tip, different in every lock."""
     me = ob.data
     i = np.arange(len(me.vertices))
@@ -269,19 +303,30 @@ def main():
     head_faces = [tuple(f.vertices) for f in me.polygons if f.material_index == skin and (m.group[list(f.vertices)] == "head").all()]
     head = Head(m, head_faces, p)
     shapes = {}
+    if "rows" in p:  # long hair rests on the shoulders and the chest too; the arms move, so they don't count
+        torso = ~np.isin(np.char.partition(m.group, ".")[:, 0], list(ARM | {"head"}))
+        head.torso = BVHTree.FromPolygons(m.co.tolist(), [tuple(f.vertices) for f in me.polygons
+                                                               if f.material_index == skin and torso[list(f.vertices)].all()])
     if "blindfold" in p:
         shapes["Blindfold"] = blindfold(head, p["blindfold"]), p["blindfold"]["color"]
         head.trees.append(BVHTree.FromPolygons(shapes["Blindfold"][0][0].tolist(), shapes["Blindfold"][0][1]))
     shapes["HairUnder"] = under(head), p["under_color"]
-    parts = [lock(head, l["path"], l["w"], 0.004 + 0.0015 * (i % 3)) for i, l in enumerate(p["locks"])]
+    parts = [lock(head, l["path"], l["w"], 0.004 + 0.0015 * (i % 3), l.get("wave")) for i, l in enumerate(p["locks"])]
     if "fill" in p:
         f, chance = p["fill"], np.random.default_rng(1)
         messy, step = f.get("messy", 0.3), (f["to"] - f["from"]) / f["count"]
 
         def loose(a, width, lift):
             sway = messy * step * chance.uniform(-1, 1, 3)  # degrees; it adds up toward the tip
-            parts.append(lock(head, [[a, p["top"] - 0.001], [a, 0.88], [a + 0.4 * sway[0], 0.5], [a + sway[0] + 0.6 * sway[1], 0.25],
-                                     [a + sway[0] + sway[1] + 0.6 * sway[2], chance.uniform(*f["tips"])]], width, lift))
+            path = [[a, p["top"] - 0.001], [a, 0.88], [a + 0.4 * sway[0], 0.5], [a + sway[0] + 0.6 * sway[1], 0.25],
+                    [a + sway[0] + sway[1] + 0.6 * sway[2], chance.uniform(*f["tips"])]]
+            if "out" in f:  # long: two more points on the way down, closing toward the back and opening outward
+                last, tip = path.pop()
+                for k in (0.3, 0.65, 1):
+                    path.append([180 + (last - 180) * (1 + (f.get("gather", 1) - 1) * min(1, k * 2)), 0.25 + (tip - 0.25) * k, 1 + (f["out"] - 1) * k])
+                path = [q if len(q) > 2 else [*q, 1] for q in path]
+            wave = [f["wave"][0] * chance.uniform(0.7, 1.2), f["wave"][1] * chance.uniform(0.85, 1.15), chance.uniform(0, 360)] if "wave" in f else None
+            parts.append(lock(head, path, width, lift, wave))
 
         for layer, lift in ((0, -0.002), (1, 0.003)):
             for i in range(f["count"] + 1 - layer):
@@ -299,10 +344,14 @@ def main():
     shapes["Hair"] = join(parts), p["color"]
     if "headband" in p:
         shapes["Headband"] = headband(head, p["headband"]), p["headband"]["color"]
+    if "earrings" in p:
+        e, a, b = p["earrings"], np.linspace(0, 2 * math.pi, 16, endpoint=False), np.linspace(0.05, math.pi - 0.05, 9)
+        ball = np.array([[math.sin(j) * math.cos(i), math.sin(j) * math.sin(i), math.cos(j)] for j in b for i in a]) * e["r"]
+        shapes["Earrings"] = join([(ball + np.array(e["at"]) * [s, 1, 1], grid(9, 16, closed=True)) for s in (1, -1)]), e["color"]
     for piece, (shape, color) in shapes.items():
         ob = add(piece, shape, color, arm)
         if piece == "Hair" and "streaks" in p:
-            strands(ob, color, p["streaks"])
+            strands(ob, color, p["streaks"], p.get("rows", 22))
         print(f"{piece}: {len(shape[0])} vertices, height {(shape[0][:, Z].min() - head.chin) / head.size:.2f} to "
               f"{(shape[0][:, Z].max() - head.chin) / head.size:.2f}, width {np.ptp(shape[0][:, X]) / head.size:.2f}, "
               f"depth {np.ptp(shape[0][:, Y]) / head.size:.2f}")
@@ -310,7 +359,8 @@ def main():
     body = BVHTree.FromPolygons(m.co.tolist(), [tuple(f.vertices) for f in me.polygons if f.material_index == skin])
     tree = {k: BVHTree.FromPolygons(s[0].tolist(), s[1]) for k, (s, _) in shapes.items()}
     for piece in shapes:
-        print(f"{piece} through the skin: {len(body.overlap(tree[piece]))} pairs of faces")
+        print(f"{piece} through the skin: {len(body.overlap(tree[piece]))} pairs of faces"
+              + (f", {len(head.torso.overlap(tree[piece]))} of them on the torso (the arms are still in the T-pose)" if head.torso else ""))
     if "Blindfold" in tree:
         print(f"Hair through the blindfold: {len(tree['Hair'].overlap(tree['Blindfold']))} pairs of faces")
     bpy.ops.wm.save_mainfile()

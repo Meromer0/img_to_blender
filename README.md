@@ -24,7 +24,7 @@ The hard part is that a single image shows one side, in one pose, in one art sty
 
 ## Pipeline
 
-Six steps, each one finished and checked before the next. `python scripts/new_model.py refs/<name>_ref.jpg` first copies the base
+Six steps, each one finished, checked against the image and approved by the user before the next. `python scripts/new_model.py refs/<name>_ref.jpg` first copies the base
 model to `assets/models/<name>.blend`; the original `.blend` is never overwritten. The values of each character live in
 `temp/<name>/`, not in the scripts.
 
@@ -52,6 +52,7 @@ blender --background assets/models/<name>.blend --python-exit-code 1 --python sc
 **Checking each step**
 - `apply_measures.py` prints the base, target and result of each measure and marks the ones off by more than 3%. The hip outline is only approximate, because it mostly comes from the thighs.
 - `scripts/render_check.py` renders the front, side and back next to the reference image into `temp/<name>/`, with the body covered in a flat color until the character has clothes.
+- `scripts/compare_outline.py` compares the model's widths and joint heights with the image, as fractions of the total height, and draws the model's outline over the image. It reads the image's edges from `temp/<name>/outline.json`, not from the values the model was built with, so it also catches mistakes in those.
 - `scripts/clip_test.py` poses the model and counts the faces that go through each other.
 
 `utility_remove_background.json` is a ComfyUI workflow that removes the background of a reference image, for when it gets in
@@ -108,7 +109,7 @@ in T-pose and facing -Y.
 
   Use `python.exe` rather than `blender-mcp.exe`, which stops working if its folder is moved.
 - Reference images in `refs/`, named `<name>_ref.jpg` (not committed: bring your own).
-- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `apply_pose.py`, `render_check.py` and `clip_test.py` use Blender's bundled Python).
+- Python 3.9 or later (standard library only; `measure_model.py`, `apply_measures.py`, `apply_face.py`, `apply_hair.py`, `apply_clothes.py`, `apply_pose.py`, `render_check.py`, `compare_outline.py` and `clip_test.py` use Blender's bundled Python).
 - ComfyUI running with the SDPose model and nodes, and a `.env` copied from `.env.example` with your ComfyUI address and
   output folder.
 

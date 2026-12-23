@@ -113,7 +113,12 @@ def measure(m):
 
 
 if __name__ == "__main__":
-    REPORT = measure(Model())
+    MODEL = Model()
+    REPORT = measure(MODEL)
     if bpy.app.background and Path(bpy.data.filepath).name == "female_model.blend":
+        # Two facts about the base model that aren't proportions to change: compare_measures.py takes them out of the rows
+        hip, knee, ankle = (MODEL.joint(b) for b in ("thigh.r", "shin.r", "foot.r"))
+        leg = np.linalg.norm(hip - knee) + np.linalg.norm(knee - ankle)
+        REPORT |= {"_leg_meters": round(float(leg), 4), "_hip_to_sole": round(float((hip[Z] - MODEL.co[:, Z].min()) / leg), 4)}
         (ROOT / "base_measures.json").write_text(json.dumps(REPORT, indent=2) + "\n", encoding="utf-8")
         print("Wrote base_measures.json")

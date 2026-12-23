@@ -55,6 +55,10 @@ those last two. Update this file as steps get built and tested.
 - **Each step image is the record of that step's final result.** If a step is redone, even after a later one was started
   (e.g. the user asks for other arms during step 6), render its image again with the new result, and without the details of
   later steps. Don't touch it otherwise: never render old step images from a model that's further along.
+- **Every step needs the user's approval before the next one starts**, even if they asked for all the steps at once. Step 4 needs
+  it once per group. See "Approval after each step".
+- **No typed-in facts in the scripts**: what describes the base model is measured into `base_measures.json`, and what describes the
+  character goes in its files in `temp/<name>/`. Only tolerances can be defaults, and a character's file can override them.
 
 ## The six steps
 
@@ -99,6 +103,32 @@ In this order.
 Compare with the base model, since some contact is normal behind a bent knee. Base result: 0 faces in the T-pose, 0 with
 the arms down, 60 with the legs bent. Contact between faces less than 5 cm apart in the T-pose isn't counted.
 
+### Compare with the image, not with our own values
+
+The tables printed by the `apply_*.py` scripts only prove that the values were applied, not that they were right. After every step,
+also run:
+
+`blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_outline.py -- refs/<name>_ref.jpg <step>`
+
+- It reads `temp/<name>/outline.json` (format in its docstring), never `measures.json`. Write that file before the measures table,
+  because `compare_measures.py` takes its second scale from it.
+- It compares widths and joint heights as fractions of the total height, writes `<step>_outline.png` with the model's outline over the
+  image, never saves the `.blend`, and exits with an error if a row fails.
+- **A failed row stops the work**: fix it, or show it to the user with the reason. Don't loosen a limit to make it pass.
+- Known differences: before step 4 the body is compared with a dressed image, and before step 5 the T-pose is compared with a posed
+  one, so legs together or foreshortened change the hips, thighs and knee height. Say which rows this affects. In step 5 there's
+  no such excuse.
+- It doesn't check colors, the face or the depth. Compare the skin with the image in light and in shadow, and the face by landmarks (eye
+  line, eye size and spacing, nose, mouth, chin), by eye.
+
+### Approval after each step
+
+1. Run the step's tests and `compare_outline.py`, again for everything the earlier steps got right: hair, clothes and pose can undo it.
+2. Look at the overlay. Describe the model's shape in a few words, then the image's, and compare them.
+3. Show the user the overlay, the step image, the rows that failed or couldn't be checked, and **the three worst differences from the
+   image, even if everything passed**. "Looks right" isn't a result.
+4. Wait for the answer. Write what they accepted in `results.md`.
+
 ### Results
 
 Write each character's results in `temp/<name>/results.md`: status of the six steps, values that matter, test results, what the
@@ -133,7 +163,10 @@ The pipeline is for any female character, so every character fills in the same r
 2. Zoom into the image with a pixel grid and measure widths perpendicular to each limb. The row names are the keys of
    `base_measures.json`; the format is in `scripts/compare_measures.py`. Use `null` for what can't be seen.
 3. `python scripts/compare_measures.py refs/<name>_ref.jpg` prints base, target, change and warnings.
-4. Show it to the user before changing the model.
+4. **Solve the scale warnings first.** They compare the raw readings with the total height. If many rows are off the same way, or most
+   lengths grow or shrink together, the leg is the wrong scale: set `"scale": "sole"` in `outline.json` to measure from the hip to
+   the sole (with `heel` for heels), and choose every `change` again, because they win over the pixels.
+5. Show it to the user before changing the model.
 
 Body mass and clipping:
 - Depth follows width by default, so a wider limb also gets thicker. Override a `*_d` row if the character needs it.

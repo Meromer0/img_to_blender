@@ -40,5 +40,7 @@
   "calf_w": 0.104,
   "calf_d": 0.108,
   "ankle_w": 0.073,
-  "ankle_d": 0.098
+  "ankle_d": 0.098,
+  "_leg_meters": 1.0123,
+  "_hip_to_sole": 1.0487
 }
