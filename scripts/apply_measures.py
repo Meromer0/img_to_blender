@@ -23,9 +23,12 @@ ROUNDS = 12
 GAP = 0.004  # meters kept between each inner thigh and the middle
 OFFSETS = {"torso_length", "waist_height", "bust_height", "chin_to_shoulders"}
 FIXED = {"hips_w", "hips_d", "hips_height"}
-BREASTS = {"breast_out", "breast_w"}
+BREASTS = {"breast_out", "breast_w", "breast_h"}
 ALARM = 15  # degrees the skin can bend more than in the base model, between two faces, before someone has to look
 FOLD = 30  # degrees: where the base already bends this much nearby, the crease may be a natural fold
+FRONT = 3  # how fast the change of the breasts fades toward the sides and the back: more keeps the whole front moving together
+BELOW = 0.7  # how round the underside of changed breasts is: 0 = a bell, 1 = a full dome
+LIFT = 0.5  # share of breast_h that lifts the upper half; the rest makes the dome taller, with a gentler slope above
 EVEN = 12  # rounds of evening out the change between neighboring vertices
 
 
@@ -65,22 +68,30 @@ class Shape:
         return np.stack([v[:, X] * w, cy + (v[:, Y] - cy) * d, z + dz], axis=1)
 
     def breasts(self, p):
-        """The base shape with only the breasts changed: a dome over each one, that fades out before the ribs and the back."""
-        out = self.co.copy()
+        """The base shape with only the breasts changed: a dome over each one, that fades out before the ribs and the back.
+        breast_h also lifts their upper half: pushing forward can't make them taller, because the chest slopes back above them."""
+        out, tall_h = self.co.copy(), self.base["breast_h"] * self.leg
+        ahead = np.interp(self.co[:, Z], self.spine_z, self.spine_y) - self.co[:, Y]
         for side in ("r", "l"):
             index, weight = self.w[f"breast.{side}"]
             core = self.co[index[weight > 0.95]]  # the area the breast bone moves alone, and the one where it leads
             area = self.co[index[weight > 0.5]]
             center, radius = (core.min(0) + core.max(0)) / 2, np.ptp(area, axis=0) / 2
             r = self.co - center
-            tall = np.where(r[:, Z] < 0, center[Z] - self.under, radius[Z])  # it ends at the fold, so the ribs don't move
-            t = np.clip(1 - np.hypot(r[:, X] / radius[X], r[:, Z] / tall), 0, 1)
-            ahead = np.interp(self.co[:, Z], self.spine_z, self.spine_y) - self.co[:, Y]
-            t *= np.clip(ahead / ahead[index[weight > 0.95]].min(), 0, 1)
-            t = t * t * (3 - 2 * t)
+            tall = np.where(r[:, Z] < 0, center[Z] - self.under, min(radius[Z] * p["breast_h"], self.j["kneck"][Z] - center[Z]))  # it ends at the fold, so the ribs don't move
+            far = np.clip(np.hypot(r[:, X] / radius[X], r[:, Z] / tall), 0, 1)
+            front = np.clip(ahead / ahead[index[weight > 0.95]].min(), 0, 1)
+            wall = np.clip(FRONT * front, 0, 1)  # the chest above has to follow, or it leaves a corner
+            wall = wall * wall * (3 - 2 * wall)
+            t = (1 - far) ** 2 * (1 + 2 * far)
+            t += BELOW * smooth(r[:, Z], {self.under - center[Z]: 1, 0: 0}) * (1 - far ** 2 - t)  # a full curve down to the fold
+            t *= wall
             out[:, Y] -= t * (p["breast_out"] - 1) * self.base["breast_out"] * self.leg
-            for axis in (X, Z):
-                out[:, axis] += t * (p["breast_w"] - 1) * r[:, axis]
+            out[:, X] += t * (p["breast_w"] - 1) * r[:, X]
+        # Both breasts and the skin between them rise together: nothing at the tip, most at the upper edge, nothing at the neck
+        lift = smooth(self.co[:, Z], {center[Z]: 0, self.under + tall_h: 1, self.j["kneck"][Z]: 0})
+        lift *= smooth(abs(self.co[:, X]), {abs(center[X]): 1, abs(center[X]) + 1.2 * radius[X]: 0}) * wall
+        out[:, Z] += LIFT * (p["breast_h"] - 1) * tall_h * lift
         return out
 
     def flare(self, co, p):

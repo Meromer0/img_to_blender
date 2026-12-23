@@ -8,8 +8,9 @@
 
 Every value is a ratio to the leg length (hip joint to knee joint to ankle joint), so images and models can be compared.
 *_w is the width seen from the front, *_d the depth seen from the side. Limbs are measured on the right side.
-The chest has three independent parts: underbust_* is the ribcage right below the breasts, breast_out how far the breasts stand
-out from it, and breast_w the width of one breast at half that distance. bust_w is the whole outline at their height.
+The chest has independent parts: underbust_* is the ribcage right below the breasts, breast_out how far the breasts stand
+out from it, breast_w the width of one breast at half that distance, and breast_h its height there, from the fold up. bust_w is
+the whole outline at their height.
 high_hip_w is halfway between the hip joints and the waist: how early the hips flare.
 """
 import json
@@ -128,6 +129,11 @@ def measure(m):
     c = c[np.argsort(-c[:, X])]
     xs = np.linspace(0, -c[:, X].min(), 400)
     r["breast_w"] = np.ptp(xs[np.interp(xs, -c[:, X], c[:, Y]) < (rib + tip) / 2])
+    side = m.section(c[c[:, Y].argmin()], np.array([1.0, 0, 0]), torso)  # from the side, through the tip
+    side = side[(side[:, Z] > m.marks["underbust"]) & (side[:, Z] < sh[Z]) & (side[:, Y] < (c[:, Y].min() + c[:, Y].max()) / 2)]
+    side = side[np.argsort(side[:, Z])]
+    zs = np.linspace(m.marks["underbust"], sh[Z], 400)
+    r["breast_h"] = np.ptp(zs[np.interp(zs, side[:, Z], side[:, Y]) < (rib + tip) / 2])
 
     # Limbs: cuts perpendicular to the bone. Arms are horizontal in the rest pose: their front width is vertical
     def limb(name, a, b, t, mask, axis):

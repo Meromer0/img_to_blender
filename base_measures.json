@@ -25,6 +25,7 @@
   "underbust_d": 0.183,
   "breast_out": 0.022,
   "breast_w": 0.069,
+  "breast_h": 0.08,
   "neck_w": 0.102,
   "neck_d": 0.087,
   "upper_arm_w": 0.077,

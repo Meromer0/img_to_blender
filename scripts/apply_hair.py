@@ -12,11 +12,13 @@ the skull. Angles are degrees around the head: 0 is the front, + the character's
   under                optional: height of the lower end of that layer and the angle where the face opens ([0.09, 62])
   locks                [{"path": [[angle, height], ...], "w": half width}], from root to tip.
                        Optional, for long hair: a third value in every point of the path, the radius as a multiple of the
-                       hair's outline; "wave": [size, waves, phase in degrees], size as a fraction of the head height
+                       hair's outline; "wave": [size, waves, phase in degrees], size as a fraction of the head height;
+                       "curl": how far the tip bends, in degrees, + toward the character's left
   fill                 locks from the crown between two angles, for the sides and the back; "tips": lowest and highest tip;
                        "messy": 0 = even locks, 1 = very irregular; "strands": thin loose locks on top
                        Long hair: "rows" (22), "wave", "out": radius at the tips, "gather": how much the angles close
-                       toward the back at the tips (0.6 keeps them behind the arms)
+                       toward the back at the tips (0.6 keeps them behind the arms), "curl": like in the locks, to both sides
+                       "front": false leaves out the short locks on the front of the crown, if the others start at a parting
   earrings             optional: "at": [x, y, z] of the left one in meters, "r" radius, "color"
   headband             optional: "height" at the front, "w" half width
   blindfold            optional: "bottom" and "top" at the front, "side_drop" how much lower the bottom is at the sides
@@ -70,8 +72,8 @@ class Head:
         rise = self.p["top"] - WIDEST
         return math.acos(min(1, (h - WIDEST) / rise)) / (math.pi / 2) if h >= WIDEST else 1 + (WIDEST - h) / WIDEST
 
-    def surface(self, angle, s, lift, tuck=0.32, out_by=1):
-        """Points on the hair surface and their outward normals, kept `lift` meters above it and outside the head."""
+    def surface(self, angle, s, lift, tuck=0.32, out_by=1, gap=0.004):
+        """Points on the hair surface and their outward normals, kept `lift` meters above it and `gap` meters outside the head."""
         a, t = np.radians(np.asarray(angle, float)), np.asarray(s, float)
         top = np.minimum(t, 1) * math.pi / 2
         low = np.maximum(t - 1, 0)
@@ -89,7 +91,7 @@ class Head:
             for tree in self.trees:
                 hit = tree.ray_cast(start, Vector(-out[i]), 0.5)
                 if hit[0] is not None:
-                    far[i] = max(far[i], 0.5 - hit[3] + 0.004)
+                    far[i] = max(far[i], 0.5 - hit[3] + gap)
         return origin + out * far[:, None], out
 
 
@@ -110,11 +112,30 @@ def grid(rows, cols, start=0, closed=False):
              start + (r + 1) * cols + c) for r in range(rows - 1) for c in range(cols if closed else cols - 1)]
 
 
-def lock(head, path, half, lift, wave=None, cols=10):
+def bend(co, normal, degrees, start=0.84):
+    """Curl the end of a lock sideways, keeping its length."""
+    first = int(len(co) * start)
+    steps = np.linalg.norm(np.diff(co[first:], axis=0), axis=1)
+    ahead = co[first + 1] - co[first - 1]
+    ahead /= np.linalg.norm(ahead)
+    aside = np.array([math.copysign(1, degrees), 0, 0])
+    aside = aside - (aside @ ahead) * ahead
+    aside /= np.linalg.norm(aside)
+    turn = math.radians(abs(degrees)) * np.linspace(0, 1, len(steps) + 1) ** 1.3
+    c, s = np.cos(turn)[:, None], np.sin(turn)[:, None]
+    way = ahead * c + aside * s
+    co[first + 1:] = co[first] + np.cumsum((way[1:] + way[:-1]) / 2 * steps[:, None], axis=0)
+    a, b = normal[first:] @ ahead, normal[first:] @ aside  # turn the normals with it
+    normal[first:] += (a[:, None] * (c - 1) - b[:, None] * s) * ahead + (a[:, None] * s + b[:, None] * (c - 1)) * aside
+    return co, normal
+
+
+def lock(head, path, half, lift, wave=None, curl=0, cols=10):
     """A tapered lock along a path of (angle, height) or (angle, height, radius)."""
     rows = head.p.get("rows", 22)
     line = spline([(q[0], head.down(q[1]), q[2] if len(q) > 2 else 1) for q in path], rows)
-    co, normal = head.surface(line[:, 0], line[:, 1], lift, out_by=line[:, 2])
+    # Long hair has wide locks: leave room for the half that's below their middle line
+    co, normal = head.surface(line[:, 0], line[:, 1], lift, out_by=line[:, 2], gap=max(0.004, 0.42 * half * head.size) if head.torso else 0.004)
     gap = 0.55 * half * head.size + 0.010
     co = head.clear(co, gap)
     for _ in range(12 if head.torso else 3):  # iron out the bumps where the head pushed it outward
@@ -132,6 +153,9 @@ def lock(head, path, half, lift, wave=None, cols=10):
         for _ in range(6 if head.torso else 0):  # smooth, but end outside the body
             co[1:-1] = (co[:-2] + 2 * co[1:-1] + co[2:]) / 4
             co = head.clear(co, gap)
+        if curl:
+            co, normal = bend(co, normal, curl)
+            co = head.clear(co, gap)
         along = np.gradient(co, axis=0)
         side = np.cross(along, normal)
         side /= np.linalg.norm(side, axis=1)[:, None]
@@ -139,7 +163,7 @@ def lock(head, path, half, lift, wave=None, cols=10):
     normal /= np.linalg.norm(normal, axis=1)[:, None]
     t = np.linspace(0, 1, rows)
     width = half * head.size * (0.45 + 0.55 * np.minimum(t / 0.4, 1) ** 0.8) * np.maximum(1 - t ** 5, 0.02) \
-        * np.where(t > 0.6, 1 - 0.5 * ((t - 0.6) / 0.4) ** 1.5, 1)
+        * np.where(t > 0.6, 1 - (0.2 if curl else 0.5) * ((t - 0.6) / 0.4) ** 1.5, 1)
     ring = np.linspace(0, 2 * math.pi, cols, endpoint=False)
     c, s = np.cos(ring), np.sin(ring)
     v = co[:, None] + side[:, None] * (width[:, None] * c)[..., None] \
@@ -310,7 +334,7 @@ def main():
         shapes["Blindfold"] = blindfold(head, p["blindfold"]), p["blindfold"]["color"]
         head.trees.append(BVHTree.FromPolygons(shapes["Blindfold"][0][0].tolist(), shapes["Blindfold"][0][1]))
     shapes["HairUnder"] = under(head), p["under_color"]
-    parts = [lock(head, l["path"], l["w"], 0.004 + 0.0015 * (i % 3), l.get("wave")) for i, l in enumerate(p["locks"])]
+    parts = [lock(head, l["path"], l["w"], 0.004 + 0.0015 * (i % 3), l.get("wave"), l.get("curl", 0)) for i, l in enumerate(p["locks"])]
     if "fill" in p:
         f, chance = p["fill"], np.random.default_rng(1)
         messy, step = f.get("messy", 0.3), (f["to"] - f["from"]) / f["count"]
@@ -325,7 +349,8 @@ def main():
                     path.append([180 + (last - 180) * (1 + (f.get("gather", 1) - 1) * min(1, k * 2)), 0.25 + (tip - 0.25) * k, 1 + (f["out"] - 1) * k])
                 path = [q if len(q) > 2 else [*q, 1] for q in path]
             wave = [f["wave"][0] * chance.uniform(0.7, 1.2), f["wave"][1] * chance.uniform(0.85, 1.15), chance.uniform(0, 360)] if "wave" in f else None
-            parts.append(lock(head, path, width, lift, wave))
+            curl = f["curl"] * chance.uniform(0.6, 1.1) * chance.choice([-1, 1]) if "curl" in f else 0
+            parts.append(lock(head, path, width, lift, wave, curl))
 
         for layer, lift in ((0, -0.002), (1, 0.003)):
             for i in range(f["count"] + 1 - layer):
@@ -336,7 +361,7 @@ def main():
             loose(a, f["w"] * chance.uniform(0.3, 0.5), 0.0055)
         # The front, from the crown to under the headband (or the roots of the locks)
         tilt = math.acos((p.get("headband", {}).get("height", 0.92) - WIDEST) / (p["top"] - WIDEST))
-        for a in np.arange(f["to"] - 360, f["from"] + 1, step):
+        for a in np.arange(f["to"] - 360, f["from"] + 1, step) if f.get("front", True) else ():
             turn = math.atan(math.tan(math.radians(a)) * math.sin(tilt))
             end = WIDEST + (p["top"] - WIDEST) * math.cos(turn) * math.cos(tilt) - 0.05
             parts.append(lock(head, [[a, p["top"] - 0.001], [a, (p["top"] + end) / 2], [a, end]], f["w"], 0.0))

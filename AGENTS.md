@@ -178,13 +178,15 @@ Body mass and clipping:
 - Fix target warnings (thighs overlapping, hips too narrow, chest into the arms) before applying. They only check ratios:
   after applying, also run `scripts/clip_test.py` (see "Tests for each step").
 - **Ribcage and breasts are separate**: `underbust_w` / `underbust_d` are the ribcage right below the breasts, `breast_out` is how far the
-  breasts stand out from it (the cup), and `breast_w` the width of one breast. `bust_w` is only the front outline at their height. Never
+  breasts stand out from it (the cup), `breast_w` the width of one breast, and `breast_h` its height from the fold up. `bust_w` is only the front outline at their height. Never
   use the ribcage to make a character bustier: the back grows too. In the front view `breast_out` can't be measured: estimate it, and
   let the user judge it from the side. The base model's is small (2 cm), so its changes are big percentages.
 - `high_hip_w` is halfway between the waist and the hip joints: raise it if the hips flare right below the waist.
 - **The bare body has to look right on its own.** Never shape it after folded or loose cloth, and never accept a dent or a bump because
   the clothes will cover it. Where clothes hide the body, estimate a smooth, natural curve between the parts that show, and mark the row in
   `outline.json` with `"clothes": true`: it's compared in step 5, once the model is dressed.
+- `breast_h` lifts the upper half and leaves the fold where it is. Without it, big `breast_out` changes look pointy and flat on top.
+  Tested up to +20%, with a round top and underside. An older version made a shelf on top that the numbers didn't show: check the side view.
 - Fuller breasts work well (tested up to +150%). Smaller ones flatten in the middle first, so `breast_w` misses its target.
 - Blend changes between neighboring sections; don't scale one ring of the body on its own.
 - The model's ankle joint is very low (about 5 cm from the floor), so its shin looks long next to an image's. Don't take
@@ -260,6 +262,9 @@ and run:
   head bone. Running it again replaces them. Run it again after changing the face or the proportions.
 - **It saves the copy**, and prints how many faces go through the skin and the blindfold: all should be 0. It doesn't test the
   hair against the shoulders when the head turns.
+- Long hair (`rows`): trace the locks from the image, and set the third value of each point from the depth you want (in front of the chest or
+  behind the arms). Start the front locks along the parting, with `"front": false` in `fill`. Judge it with the arms down, in `clip_arms_down.png`.
+  `curl` bends the tips: only the last bit of each lock, or the hair flares out like a bob. Its clipping isn't 0: what matters is that no scalp shows and that it stays out of the chest.
 - For an open forehead raise `hairline`, and add a short lock where the parting ends.
 - `render_check.py` shows every mesh on the armature, and still covers the body.
 
