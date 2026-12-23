@@ -116,10 +116,9 @@ def render(image, name, step, head=False):
     views = [(0, span, mid_x), (90, deep, -mid_y), (180, span, -mid_x)]
     if head:
         # Same scale as the reference: both are framed by their head height
-        skull = np.array([v.co for v in me.vertices])[Model().group == "head"]
-        size = tall - skull[skull[:, 1] < skull[:, 1].min() + 0.04][:, 2].min()
+        m = Model()
+        size, nose = tall - me.vertices[m.chin].co.z, me.vertices[m.nose].co.z
         box, heads = head_box(ref, name)
-        nose = skull[skull[:, 1].argmin()][2]
         ref_w, bottom, shown = 1.4 * size, nose - 0.45 * size, heads * size
         views = [(0, 1.3 * size, 0), (-30, 1.3 * size, 0), (90, 1.3 * size, 0), (180, 1.3 * size, 0)]
         tall = bottom + shown

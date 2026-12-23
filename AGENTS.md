@@ -89,7 +89,7 @@ In this order.
 | Step | Measure | Look (body covered until dressed) | Clipping |
 |---|---|---|---|
 | 1. Body and skin color | **Required: `compare_outline.py`, with every row it can check passing.** Table printed by `apply_measures.py`; `Skin` color against the image's lit skin | **Required: `step1_outline.png`**, the model's outline over the image. `step1_body.png`, with the side view for the bust and other depths | `clip_test.py` |
-| 2. Face and eyes | Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only head rows may change (they use the nose tip as reference) | `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
+| 2. Face and eyes | Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only `head_d` may change (it includes the nose) | `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
 | 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
 | 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
 | 5. Pose | **Required: `compare_outline.py`, with every row it can check passing.** Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | **Required: `step5_outline.png`.** `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
@@ -232,7 +232,13 @@ Blender and run:
 - The base face is already soft and young. Big changes of `nose_size`, `smile`, `eye_h` or `chin_w` pinch the nose, hollow the
   cheeks and stretch the lower lids, which looks older: keep them small, compare with the key at 0, and add `soft`.
 - Compare the eye spacing too (middle of one iris to the other, over the head height): `eye_out` moves the eyes apart. Then the
-  width of the jaw at the mouth: `chin_w` only narrows the chin, and past about -0.15 it dents the jaw.
+  width of the jaw at the mouth: `jaw_w` tapers the whole lower face, mouth included (at -0.2 it starts to pinch below the ears).
+  `chin_w` only narrows the chin, and past about -0.15 it dents the jaw.
+- `brow_line` traces the visible brow and paints it on both sides.
+- For a softer nose use `nose_bridge`, `nose_out` and `nostrils` instead of `nose_size`, which pinches it past about -0.15. Only its width,
+  height and marks show in a front view: judge the depth from the side. For a natural profile stop at about -0.5, where the
+  bridge starts to look scooped. For characters drawn with almost no bridge go down to -0.8 (`nose_out` -0.4), or -1 (-0.65) for
+  almost only nostrils. `nostrils` at 0 keeps the real ones.
 - A line beside the mouth or on the cheek is a flaw: look at the 3/4 and side views. Lower `soft` first, then `mouth_w` and `smile`.
 - For visible eyes use `iris_size` (the upper lid should cover the top of the iris, or she looks startled) and `gaze`.
 - Lips, mole, brows, lashes, navel and the detail of the iris are painted by nodes in the `Skin` material that read `base_shape`. They won't survive an export: bake

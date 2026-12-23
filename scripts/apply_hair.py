@@ -44,8 +44,7 @@ WIDEST = 0.5  # height where the hair is widest
 class Head:
     def __init__(self, m, faces, p):
         skull = m.co[m.group == "head"]
-        front = skull[skull[:, Y] < skull[:, Y].min() + 0.04]
-        self.chin, self.p = front[:, Z].min(), p
+        self.chin, self.p = m.co[m.chin][Z], p
         self.size = skull[:, Z].max() - self.chin
         high = skull[skull[:, Z] > self.z(0.55)]
         self.mid_y = (high[:, Y].min() + high[:, Y].max()) / 2

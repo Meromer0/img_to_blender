@@ -6,11 +6,19 @@ Usage (close the copy in Blender first):
 Reads temp/<name>/face.json. Every row is optional:
   nose_to_chin, mouth_w, lips_h, nose_size, chin_w: change relative to the base face (-0.2 = 20% smaller). The chin height stays;
                                             the nose, mouth and eyes move with nose_to_chin.
+  nose_w, nose_out: the two halves of nose_size, which they override: width, and how far the tip stands out
+  nose_bridge: change of how far the bridge stands out, from above the tip to the eyes
+  nose_tip: moves the tip up, in meters (0.002 = slightly turned up)
+  nostrils: 0 to 1: fills the nostrils. The nose keeps its wings
+  nose_marks: "#RRGGBB": paints a small mark where each nostril is
   eye_w, eye_h: change of the eye's width and height, iris included. eye_h goes up to about 0.5
   eye_out: moves each eye away from the nose, in meters (up to about 0.008)
   smile: how much the corners of the mouth rise, as a fraction of half its width (0.2 = slight smile)
   lips, iris, mole_color, brows, lashes: "#RRGGBB"
-  brows_up, brows_h: raise the brows, in meters, and change of their thickness (-0.3 = 30% thinner)
+  jaw_w: change of the width of the lower face, from the nose down. It narrows the mouth too: make up for it with mouth_w
+  brow_line: [[x, z], [x, z], [x, z]]: inner end, middle and outer end of the brow, from the middle of the face and from the chin, as
+             fractions of the head height. Both sides get the same one
+  brows_h: change of the brows' thickness (-0.3 = 30% thinner)
   iris_dark: color of the top of the iris and of the ring around it; adds highlights too
   iris_size: radius of the iris in meters (the base one is 0.0095). Paints the whole eye on the front of the eyeball, at the
              same place on both sides (the base's right iris is 4 mm too close to the nose); needs iris_dark
@@ -102,15 +110,26 @@ class Face:
         v[:, Z] += p.get("smile", 0) * half * np.minimum(ax / half, 1.2) ** 2 * fade(ax, 1.2 * half, 0.055) * fade(dz, 0.008, 0.028) * front(0.045, 0.075)
         v[:, X] *= 1 + p.get("chin_w", 0) * fade(v[:, Z], self.chin[Z] + 0.008, self.chin[Z] + 0.030) * front(0.045, 0.08) \
             * fade(ax, 0.02, 0.07) * fade(v[:, Z], self.chin[Z] - 0.004, self.chin[Z] - 0.015)
+        v[:, X] *= 1 + p.get("jaw_w", 0) * fade(v[:, Z], mouth_z, nose_z + 0.015) * front(0.085, 0.13) \
+            * fade(v[:, Z], self.chin[Z] - 0.004, self.chin[Z] - 0.015)
         near = fade(abs(v[:, X]), 0.010, 0.026) * fade(abs(v[:, Z] - nose_z), 0.007, 0.022) * front(0.03, 0.05)
         root = self.nose[Y] + 0.018  # where the nose meets the face
-        v[:, X] *= 1 + p.get("nose_size", 0) * near
-        v[:, Y] += (np.minimum(v[:, Y], root) - root) * p.get("nose_size", 0) * near
+        out = np.minimum(v[:, Y], root) - root
+        bridge = fade(abs(v[:, X]), 0.012, 0.022) * fade(v[:, Z], nose_z + 0.016, nose_z + 0.004) * fade(v[:, Z], nose_z + 0.034, nose_z + 0.052)
+        v[:, Z] += p.get("nose_tip", 0) * np.clip(-out / 0.018, 0, 1) * near
+        v[:, X] *= 1 + p.get("nose_w", p.get("nose_size", 0)) * near
+        v[:, Y] += out * p.get("nose_out", p.get("nose_size", 0)) * near
+        v[:, Y] += (np.minimum(v[:, Y], root + 0.002) - root - 0.002) * p.get("nose_bridge", 0) * bridge
         return v
 
 
 def nostrils(base, nose):
     return fade(np.linalg.norm(base - (nose + [0, 0.008, -0.003]), axis=1), 0.007, 0.014)
+
+
+def cavities(base, nose):
+    """The nostrils and what's between them, without the wings and the tip."""
+    return fade(np.linalg.norm((base - (nose * [0, 1, 1] + [0, 0.0095, -0.0035])) / [0.0085, 0.0075, 0.0060], axis=1), 0.8, 1.1)
 
 
 def tired(base, face):
@@ -196,8 +215,10 @@ def painter(mat):
                 links.new(a, n.inputs[i])
         return n.outputs[0]
 
-    split = node("ShaderNodeSeparateXYZ")
-    links.new(node("ShaderNodeAttribute", attribute_name="base_shape").outputs["Vector"], split.inputs[0])
+    def read(attribute):
+        split = node("ShaderNodeSeparateXYZ")
+        links.new(node("ShaderNodeAttribute", attribute_name=attribute).outputs["Vector"], split.inputs[0])
+        return split.outputs
 
     def layer(mask, value):
         """Mix a color over what's already painted."""
@@ -210,13 +231,14 @@ def painter(mat):
         b.default_value = linear(value)
         links.new(next(o for o in n.outputs if o.type == "RGBA"), bsdf.inputs["Base Color"])
 
-    return calc, layer, split.outputs
+    return calc, layer, read
 
 
 def detail_eyes(ob, p):
     """Gradient, dark ring and highlights. The highlights are on the same side of both eyes."""
     for name in ("Iris", "Pupil"):
-        calc, layer, (x, _, z) = painter(ob.data.materials[name])
+        calc, layer, read = painter(ob.data.materials[name])
+        x, _, z = read("base_shape")
         if "iris_dark" not in p:
             continue
         clamp = lambda v: calc("MINIMUM", calc("MAXIMUM", v, 0), 1)
@@ -233,7 +255,8 @@ def detail_eyes(ob, p):
 
 def flat_eyes(ob, p):
     """Shadow of the lid, iris, pupil and highlights, on the front of the eyeball. They stay round however wide the eye is."""
-    calc, layer, (x, _, z) = painter(ob.data.materials["Sclera_Cornea"])
+    calc, layer, read = painter(ob.data.materials["Sclera_Cornea"])
+    x, _, z = read("base_shape")
     if "iris_size" not in p:
         return
     size, (right, up) = p["iris_size"], p.get("gaze", (0, 0))
@@ -262,7 +285,8 @@ def flat_eyes(ob, p):
 
 def paint_skin(ob, face, scale, p):
     """Mix the lips, the mole and the rest into the Skin color."""
-    calc, layer, (x, y, z) = painter(ob.data.materials["Skin"])
+    calc, layer, read = painter(ob.data.materials["Skin"])
+    x, y, z = read("base_shape")
     front = calc("LESS_THAN", y, face.nose[Y] + 0.045)
     mix = lambda mask, value: layer(calc("MULTIPLY", mask, front), value)
 
@@ -272,17 +296,28 @@ def paint_skin(ob, face, scale, p):
         inside = calc("SUBTRACT", calc("MULTIPLY", curve, half), calc("ABSOLUTE", calc("SUBTRACT", z, middle)))
         n = calc("DIVIDE", inside, 0.0015)
         mix(calc("MINIMUM", calc("MAXIMUM", n, 0), 1), p["lips"])
-    if "mole" in p:
-        size = face.top - face.chin[Z]
-        mouth = np.array([[0, face.nose[Y] + 0.01, face.mouth_z]])
-        goal = face.warp(mouth)[0] + [p["mole"][0] * size * scale[Z] / scale[X], 0, p["mole"][1] * size]
+    size = face.top - face.chin[Z]
+
+    def before_warp(goal):
+        """The point of the base face that ends up at `goal`."""
         at = goal.copy()
-        for _ in range(30):  # the point of the base face that ends up at the goal
+        for _ in range(30):
             at += (goal - face.warp(at[None])[0]) * [1, 0, 1]
+        return at
+
+    if "mole" in p:
+        mouth = np.array([[0, face.nose[Y] + 0.01, face.mouth_z]])
+        at = before_warp(face.warp(mouth)[0] + [p["mole"][0] * size * scale[Z] / scale[X], 0, p["mole"][1] * size])
         far = calc("SQRT", calc("ADD", calc("POWER", calc("SUBTRACT", x, at[X]), 2), calc("POWER", calc("SUBTRACT", z, at[Z]), 2)))
         mix(calc("LESS_THAN", far, MOLE_RADIUS), p.get("mole_color", "#7A5F54"))
     side = calc("ABSOLUTE", x)
     soft = lambda inside: calc("MINIMUM", calc("MAXIMUM", calc("DIVIDE", inside, 0.0006), 0), 1)
+    if "nose_marks" in p:
+        # From the final shape: filling the nostrils mixes up the base positions there
+        a, _, b = read("face_shape")
+        far = calc("SQRT", calc("ADD", calc("POWER", calc("DIVIDE", calc("SUBTRACT", calc("ABSOLUTE", a), 0.0040), 0.0021), 2),
+                                calc("POWER", calc("DIVIDE", calc("SUBTRACT", b, face.warp(face.nose[None])[0, Z] - 0.0042), 0.0010), 2)))
+        mix(calc("MINIMUM", calc("MAXIMUM", calc("MULTIPLY", calc("SUBTRACT", 1, far), 2), 0), 1), p["nose_marks"])
     if "lashes" in p:
         far = calc("SQRT", calc("ADD", calc("POWER", calc("DIVIDE", calc("SUBTRACT", side, EYE[0] + 0.0008), LASHES[0]), 2),
                                 calc("POWER", calc("DIVIDE", calc("SUBTRACT", z, EYE[1] - 0.0004), LASHES[1]), 2)))
@@ -291,8 +326,14 @@ def paint_skin(ob, face, scale, p):
         above = calc("SUBTRACT", z, calc("ADD", EYE[1] - 0.002, calc("MULTIPLY", calc("ABSOLUTE", calc("SUBTRACT", side, EYE[0])), 0.25)))
         mix(soft(calc("MINIMUM", rim, above)), p["lashes"])
     if "brows" in p:
-        t = calc("DIVIDE", calc("SUBTRACT", side, BROW[0]), BROW[1] - BROW[0])
-        middle = calc("ADD", BROW[2] + p.get("brows_up", 0), calc("MULTIPLY", t, calc("SUBTRACT", 0.015, calc("MULTIPLY", t, 0.0085))))
+        inner, outer, curve = BROW[0], BROW[1], (-0.0085, 0.015, BROW[2])
+        if "brow_line" in p:
+            line = np.array([before_warp(np.array([a * size * scale[Z] / scale[X], face.nose[Y] + 0.01, face.chin[Z] + b * size]))
+                             for a, b in p["brow_line"]])
+            inner, outer = line[0, X], line[2, X]
+            curve = np.polyfit((line[:, X] - inner) / (outer - inner), line[:, Z], 2)
+        t = calc("DIVIDE", calc("SUBTRACT", side, inner), outer - inner)
+        middle = calc("ADD", curve[2], calc("MULTIPLY", t, calc("ADD", curve[1], calc("MULTIPLY", t, curve[0]))))
         half = calc("MULTIPLY", 0.0017 * (1 + p.get("brows_h", 0)), calc("SUBTRACT", 1, calc("POWER", calc("ABSOLUTE", t), 2.5)))
         inside = calc("SUBTRACT", half, calc("ABSOLUTE", calc("SUBTRACT", z, middle)))
         mix(calc("MULTIPLY", soft(inside), calc("GREATER_THAN", t, 0)), p["brows"])
@@ -317,7 +358,7 @@ def main():
     if path.name != f"{name}.blend" or path.parent.name != "models":
         raise SystemExit(f"Open assets/models/{name}.blend, not {path}")
     p = json.loads((ROOT / "temp" / name / "face.json").read_text(encoding="utf-8"))
-    unknown = set(p) - {"nose_to_chin", "mouth_w", "lips_h", "nose_size", "chin_w", "lips", "mole", "mole_color", "iris", "eye_w", "eye_h", "smile", "brows", "lashes", "iris_dark", "navel", "iris_size", "gaze", "soft", "brows_up", "brows_h", "eye_out"}
+    unknown = set(p) - {"nose_to_chin", "mouth_w", "lips_h", "nose_size", "chin_w", "lips", "mole", "mole_color", "iris", "eye_w", "eye_h", "smile", "brows", "lashes", "iris_dark", "navel", "iris_size", "gaze", "soft", "brow_line", "jaw_w", "brows_h", "eye_out", "nose_w", "nose_out", "nose_bridge", "nose_tip", "nostrils", "nose_marks"}
     if unknown:
         raise SystemExit(f"Unknown rows in face.json: {unknown}")
     ob = bpy.data.objects["BaseMesh"]
@@ -343,8 +384,14 @@ def main():
     new = face.warp(base)
     if p.get("nose_size"):
         new = soften(new, nostrils(base, face.nose) * skin * 0.5, m.edges)
+    if p.get("nostrils"):
+        new += (soften(new, cavities(base, face.nose) * skin, m.edges, 300) - new) * p["nostrils"]
     if p.get("soft"):
         new = soften(new, tired(base, face) * skin * p["soft"] * 0.5, m.edges, 40)
+
+    if "nose_marks" in p:
+        shape = me.attributes.get("face_shape") or me.attributes.new("face_shape", "FLOAT_VECTOR", "POINT")
+        shape.data.foreach_set("vector", new.astype(np.float32).ravel())
 
     current = np.array([v.co for v in me.vertices])
     ob.shape_key_add(name="Basis")

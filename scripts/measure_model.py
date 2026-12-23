@@ -44,6 +44,15 @@ class Model:
         names = [g.name for g in ob.vertex_groups]
         self.group = np.array([names[max(v.groups, key=lambda g: g.weight).group] if v.groups else ""
                                for v in me.vertices])
+        # Vertices of the nose tip and the chin, found on the base shape: on a changed face the nose may not be the frontmost point
+        head, start = np.where(self.group == "head")[0], co
+        if "base_shape" in me.attributes:
+            start = np.empty(len(co) * 3, np.float32)
+            me.attributes["base_shape"].data.foreach_get("vector", start)
+            start = start.reshape(-1, 3)
+        self.nose = head[start[head][:, Y].argmin()]
+        near = head[start[head][:, Y] < start[self.nose][Y] + 0.04]
+        self.chin = near[start[near][:, Z].argmin()]
         edges = np.empty(len(me.edges) * 2, int)
         me.edges.foreach_get("vertices", edges)
         self.edges = edges.reshape(-1, 2)
@@ -82,8 +91,7 @@ def measure(m):
     r["thigh_length"], r["shin_length"] = dist(hip, kn), dist(kn, an)
 
     # Head, hand and foot
-    head = m.co[base == "head"]
-    chin = head[head[:, Y] < head[:, Y].min() + 0.04][:, Z].min()
+    head, chin = m.co[base == "head"], m.co[m.chin][Z]
     r["head_height"] = head[:, Z].max() - chin
     r["head_w"], r["head_d"] = np.ptp(head[:, X]), np.ptp(head[:, Y])
     r["chin_to_shoulders"] = chin - sh[Z]
