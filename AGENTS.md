@@ -92,7 +92,7 @@ In this order.
 | 2. Face and eyes | Table printed by `apply_face.py`, against the agreed list; `Iris` color, visible through the cornea; repeat the step 1 measures: only head rows may change (they use the nose tip as reference) | `step2_face.png`: head close-up, front, 3/4 and side | `clip_test.py`, plus skin against eyes, teeth and tongue, with the `face` shape key at 0 and at 1 (by hand: no script yet) |
 | 3. Hair and head accessories | Heights and widths printed by `apply_hair.py`, against the image | `step3_hair.png`: head close-up, with the back | Printed by `apply_hair.py`: skin and blindfold, all 0 |
 | 4. Clothes and accessories | Heights and widths printed by `apply_clothes.py`, against the image's landmarks; body and hair meshes unchanged; no vertex without weights | `step4_<group>.png`, one per group. The last one isn't covered, so skin coming through shows. Also close-ups of the feet, armpits and slit (by hand: no script yet) | `clip_test.py`: lists every piece against the skin and the other pieces. Judge it with the image (see "Building the clothes") |
-| 5. Pose | Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
+| 5. Pose | **Required: `compare_outline.py`, with every row it can check passing.** Joint positions printed by `apply_pose.py`, against the pose points (within 3 cm on the first character); both feet level, lowest point at 0 | **Required: `step5_outline.png`.** `step5_pose.png`: the front view is the image's angle. Also from both sides at 45 degrees (by hand: no script yet) | `clip_test.py`, which adds the saved pose as `final_pose`: hands and cuffs against the skirt should be 0 |
 | 6. Details (optional) | Tables printed by the script that was run again; every other mesh unchanged | `step6_details.png`. Also close-ups of each detail, e.g. both hands and the skirt, from two angles (by hand: no script yet) | `clip_test.py`: compare every pose with the counts from before. In `final_pose`, hands and cuffs against the skirt still 0 |
 
 `scripts/clip_test.py` poses the model (arms down, legs bent), counts faces that go through each other, and writes
@@ -105,8 +105,8 @@ the arms down, 60 with the legs bent. Contact between faces less than 5 cm apart
 
 ### Compare with the image, not with our own values
 
-The tables printed by the `apply_*.py` scripts only prove that the values were applied, not that they were right. After every step,
-also run:
+The tables printed by the `apply_*.py` scripts only prove that the values were applied, not that they were right. Compare every step
+with the image. **In steps 1 and 5 only**, that includes the outline check (the other steps don't change what it measures):
 
 `blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_outline.py -- refs/<name>_ref.jpg <step>`
 
@@ -115,17 +115,22 @@ also run:
 - It compares widths and joint heights as fractions of the total height, writes `<step>_outline.png` with the model's outline over the
   image, never saves the `.blend`, and exits with an error if a row fails.
 - **A failed row stops the work**: fix it, or show it to the user with the reason. Don't loosen a limit to make it pass.
-- Known differences: before step 4 the body is compared with a dressed image, and before step 5 the T-pose is compared with a posed
-  one (with its arms lowered), so legs together or foreshortened change the hips, thighs and knee height. Say which rows this affects. In step 5 there's
-  no such excuse.
-- It doesn't check colors, the face or the depth. Compare the skin with the image in light and in shadow, and the face by landmarks (eye
-  line, eye size and spacing, nose, mouth, chin), by eye.
+- **Give `outline.json` a `pose`** (rows of `stance.json`): in step 1 the check turns the hips, chest and head like the image, and the
+  limbs follow the pose points, only for the comparison. Without it, a turned body fails rows that are right (a bust read -27%, really
+  -5%), and fixing those ruins the body. Read the angles from the image first; never adjust them to make a row pass.
+- Known differences in step 1: the body is compared with a dressed image, and the pose is only a rough one (or the T-pose with
+  its arms lowered, without a `pose`), so foreshortened limbs change the thighs and knee height. Say which rows this affects. In step 5
+  there's no such excuse, and the rows that waited for the hair and the clothes are checked for the first time: if one fails, the fix may
+  be in an earlier step.
+- It doesn't check colors, the face or the depth. Compare the skin with the image in light and in shadow, and in step 2 the face by
+  landmarks (eye line, eye size and spacing, nose, mouth, jaw width, chin), as fractions of the head height.
 
 ### Approval after each step
 
-1. Run the step's tests and `compare_outline.py` (step 1 isn't finished without its outline image), again for everything the earlier steps got right: hair, clothes and pose can undo it.
-2. Look at the overlay. Describe the model's shape in a few words, then the image's, and compare them.
-3. Show the user the overlay, the step image, the rows that failed or couldn't be checked, and **the three worst differences from the
+1. Run the step's tests from the table. Steps 1 and 5 aren't finished without their outline image.
+2. Look at the step image next to the reference (in steps 1 and 5, also the overlay). Describe the model's shape in a few words, then
+   the image's, and compare them.
+3. Show the user the step image (and the overlay, if there is one), the rows that failed or couldn't be checked, and **the three worst differences from the
    image, even if everything passed**. "Looks right" isn't a result.
 4. Wait for the answer. Write what they accepted in `results.md`.
 
@@ -179,7 +184,7 @@ Body mass and clipping:
 - `high_hip_w` is halfway between the waist and the hip joints: raise it if the hips flare right below the waist.
 - **The bare body has to look right on its own.** Never shape it after folded or loose cloth, and never accept a dent or a bump because
   the clothes will cover it. Where clothes hide the body, estimate a smooth, natural curve between the parts that show, and mark the row in
-  `outline.json` with `"clothes": true`: it's compared once the model is dressed.
+  `outline.json` with `"clothes": true`: it's compared in step 5, once the model is dressed.
 - Fuller breasts work well (tested up to +150%). Smaller ones flatten in the middle first, so `breast_w` misses its target.
 - Blend changes between neighboring sections; don't scale one ring of the body on its own.
 - The model's ankle joint is very low (about 5 cm from the floor), so its shin looks long next to an image's. Don't take
@@ -226,6 +231,9 @@ Blender and run:
 - `eye_w`, `eye_h` and `smile` shape visible eyes and the mouth. Compare the eye with the image as a fraction of the head height.
 - The base face is already soft and young. Big changes of `nose_size`, `smile`, `eye_h` or `chin_w` pinch the nose, hollow the
   cheeks and stretch the lower lids, which looks older: keep them small, compare with the key at 0, and add `soft`.
+- Compare the eye spacing too (middle of one iris to the other, over the head height): `eye_out` moves the eyes apart. Then the
+  width of the jaw at the mouth: `chin_w` only narrows the chin, and past about -0.15 it dents the jaw.
+- A line beside the mouth or on the cheek is a flaw: look at the 3/4 and side views. Lower `soft` first, then `mouth_w` and `smile`.
 - For visible eyes use `iris_size` (the upper lid should cover the top of the iris, or she looks startled) and `gaze`.
 - Lips, mole, brows, lashes, navel and the detail of the iris are painted by nodes in the `Skin` material that read `base_shape`. They won't survive an export: bake
   them to a texture first.

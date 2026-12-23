@@ -7,8 +7,10 @@ Reads temp/<name>/face.json. Every row is optional:
   nose_to_chin, mouth_w, lips_h, nose_size, chin_w: change relative to the base face (-0.2 = 20% smaller). The chin height stays;
                                             the nose, mouth and eyes move with nose_to_chin.
   eye_w, eye_h: change of the eye's width and height, iris included. eye_h goes up to about 0.5
+  eye_out: moves each eye away from the nose, in meters (up to about 0.008)
   smile: how much the corners of the mouth rise, as a fraction of half its width (0.2 = slight smile)
   lips, iris, mole_color, brows, lashes: "#RRGGBB"
+  brows_up, brows_h: raise the brows, in meters, and change of their thickness (-0.3 = 30% thinner)
   iris_dark: color of the top of the iris and of the ring around it; adds highlights too
   iris_size: radius of the iris in meters (the base one is 0.0095). Paints the whole eye on the front of the eyeball, at the
              same place on both sides (the base's right iris is 4 mm too close to the nose); needs iris_dark
@@ -39,6 +41,7 @@ IRIS_OPENING = 0.0085  # radius of the clear part of the cornea; the iris is sli
 PUPIL = 0.0040
 MOLE_RADIUS = 0.0012
 EYE = (0.0355, 1.6893)          # middle of the left eye's opening (x, z)
+EYE_BACK = 0.7                  # how far back the face curves for each meter outwards, at the eye
 LASHES = (0.0190, 0.0118)       # half width and half height of the dark rim around the opening
 IRIS = (0.0347, 1.6901)         # middle of the left iris
 LOOK = (0.0337, 1.6903)         # middle of a painted iris that looks straight ahead, a bit under the upper lid
@@ -65,6 +68,12 @@ class Face:
         self.chin = near[near[:, Z].argmin()]
         self.eye_top = base[iris][:, Z].max() + 0.016
         self.mouth_z = self.nose[Z] + (self.chin[Z] - self.nose[Z]) * MOUTH_AT
+        # How the cheeks curve back beside the mouth: y = curve * x^2 + c, on the outer skin
+        x, y = abs(head[:, X]), head[:, Y]
+        beside = abs(head[:, Z] - self.mouth_z) < 0.006
+        steps = np.linspace(MOUTH_HALF, 0.055, 9)
+        outer = [y[beside & (x >= a) & (x < b)].min() for a, b in zip(steps, steps[1:])]
+        self.curve = np.polyfit(((steps[1:] + steps[:-1]) / 2) ** 2, outer, 1)[0]
 
     def drop(self, z):
         """How far the vertical change moves a height."""
@@ -80,11 +89,14 @@ class Face:
         eye_z = EYE[1] + self.drop(np.array([EYE[1]]))[0]
         dx, dz = abs(v[:, X]) - EYE[0], v[:, Z] - eye_z
         near = fade(np.hypot(np.maximum(abs(dx) - 0.012, 0), dz), 0.010, 0.030) * fade(abs(v[:, X]), 0.018, 0.004) * front(0.06, 0.09)
-        v[:, X] += np.sign(v[:, X]) * dx * p.get("eye_w", 0) * near
+        v[:, X] += np.sign(v[:, X]) * (dx * p.get("eye_w", 0) + p.get("eye_out", 0)) * near
+        v[:, Y] += EYE_BACK * p.get("eye_out", 0) * near
         v[:, Z] += dz * p.get("eye_h", 0) * near
         ax, dz = abs(v[:, X]), abs(v[:, Z] - mouth_z)
-        v[:, Z] += (v[:, Z] - mouth_z) * p.get("lips_h", 0) * fade(dz, LIPS_UP, 0.020) * fade(ax, 0.035, 0.065) * front(0.045, 0.075)
-        v[:, X] *= 1 + p.get("mouth_w", 0) * fade(ax, MOUTH_HALF, 0.065) * fade(dz, 0.006, 0.022) * front(0.045, 0.075)
+        v[:, Z] += (v[:, Z] - mouth_z) * p.get("lips_h", 0) * fade(dz, LIPS_UP, 0.020) * fade(ax, MOUTH_HALF, MOUTH_HALF + 0.014) * front(0.045, 0.075)
+        size = 1 + p.get("mouth_w", 0) * fade(ax, MOUTH_HALF, 0.065) * fade(dz, 0.006, 0.022) * front(0.045, 0.075)
+        v[:, Y] += self.curve * ax ** 2 * (size ** 2 - 1)  # slide along the cheek, or it leaves a hollow
+        v[:, X] *= size
         ax, dz = abs(v[:, X]), abs(v[:, Z] - mouth_z)
         half = MOUTH_HALF * (1 + p.get("mouth_w", 0))
         v[:, Z] += p.get("smile", 0) * half * np.minimum(ax / half, 1.2) ** 2 * fade(ax, 1.2 * half, 0.055) * fade(dz, 0.008, 0.028) * front(0.045, 0.075)
@@ -280,8 +292,8 @@ def paint_skin(ob, face, scale, p):
         mix(soft(calc("MINIMUM", rim, above)), p["lashes"])
     if "brows" in p:
         t = calc("DIVIDE", calc("SUBTRACT", side, BROW[0]), BROW[1] - BROW[0])
-        middle = calc("ADD", BROW[2], calc("MULTIPLY", t, calc("SUBTRACT", 0.015, calc("MULTIPLY", t, 0.0085))))
-        half = calc("MULTIPLY", 0.0017, calc("SUBTRACT", 1, calc("POWER", calc("ABSOLUTE", t), 2.5)))
+        middle = calc("ADD", BROW[2] + p.get("brows_up", 0), calc("MULTIPLY", t, calc("SUBTRACT", 0.015, calc("MULTIPLY", t, 0.0085))))
+        half = calc("MULTIPLY", 0.0017 * (1 + p.get("brows_h", 0)), calc("SUBTRACT", 1, calc("POWER", calc("ABSOLUTE", t), 2.5)))
         inside = calc("SUBTRACT", half, calc("ABSOLUTE", calc("SUBTRACT", z, middle)))
         mix(calc("MULTIPLY", soft(inside), calc("GREATER_THAN", t, 0)), p["brows"])
     if "navel" in p:
@@ -305,7 +317,7 @@ def main():
     if path.name != f"{name}.blend" or path.parent.name != "models":
         raise SystemExit(f"Open assets/models/{name}.blend, not {path}")
     p = json.loads((ROOT / "temp" / name / "face.json").read_text(encoding="utf-8"))
-    unknown = set(p) - {"nose_to_chin", "mouth_w", "lips_h", "nose_size", "chin_w", "lips", "mole", "mole_color", "iris", "eye_w", "eye_h", "smile", "brows", "lashes", "iris_dark", "navel", "iris_size", "gaze", "soft"}
+    unknown = set(p) - {"nose_to_chin", "mouth_w", "lips_h", "nose_size", "chin_w", "lips", "mole", "mole_color", "iris", "eye_w", "eye_h", "smile", "brows", "lashes", "iris_dark", "navel", "iris_size", "gaze", "soft", "brows_up", "brows_h", "eye_out"}
     if unknown:
         raise SystemExit(f"Unknown rows in face.json: {unknown}")
     ob = bpy.data.objects["BaseMesh"]

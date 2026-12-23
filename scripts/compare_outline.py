@@ -1,22 +1,27 @@
 """Compare the model's outline with the reference image, as fractions of the total height. Never saves the .blend.
 
-Usage (after every step, before asking for approval):
+Usage (in steps 1 and 5, before asking for approval):
   blender --background assets/models/<name>.blend --python-exit-code 1 --python scripts/compare_outline.py -- refs/<name>_ref.jpg <step>
 
 Reads temp/<name>/outline.json, read by eye from the image, in its pixels:
   {"top": 30, "sole": 848, "scale": "sole", "heel": 0.05,
+   "pose": {"hips": {"turn": 20}, "chest": {"turn": 40, "tilt": -5}},
    "rows": {"waist": {"y": 305, "x": [205, 297], "part": "torso"}}}
   top, sole   top of the skull (not of the hair) and lowest point of the shoes
   scale       optional, for compare_measures.py: "leg" (hip-knee-ankle, the default) or "sole" (hip to sole)
   heel        how much the shoes raise the model, in meters (0 without heels). Until the shoes are built, the floor goes down by it
   limits      optional {"width": 0.05, "height": 0.02, "scale": 0.05}: how far a row can be off, the last one in compare_measures.py
+  pose        optional, for step 1: how the character stands in the image, with the rows of stance.json (see
+              apply_pose.py; {} is enough if she faces the viewer). The model is turned like that only for this check, and its arms and
+              legs follow the pose points. Read the angles from the image (collar, navel, feet), never adjust them to make a row pass.
+              Arms raised over the head pull the skin at the armpits: give them "reach" too, or the bust reads too wide
   rows        left and right edge at one height. "part": body (all but the head), torso, hair, leg.r, leg.l, arm.r or arm.l (the character's sides).
               Leave out what can't be seen: it isn't checked.
               "clothes": true if the edge is loose or folded cloth, not the body: it isn't checked until the model is dressed
 
 It never reads measures.json, so a mistake there shows up here. Widths fail when they're off by more than the
-"width" limit, and joint heights by more than "height", a fraction of the total height. A model in the T-pose is compared with its arms
-lowered, so the shoulders can be checked ("body"), but not the elbows and wrists.
+"width" limit, and joint heights by more than "height", a fraction of the total height. A model saved in a pose is compared as it is. Before that,
+it takes the "pose" of outline.json, a rough one, or only lowers its arms if there isn't any: elbows and wrists aren't checked yet.
 Writes temp/<name>/<step>_outline.png: the image, the image with the model's outline, and the model's silhouette.
 Exits with an error if a row fails.
 """
@@ -28,6 +33,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from apply_pose import points as pose_points, pose as pose_like
 from clip_test import POSES, posed, set_pose
 from measure_model import ARM, ROOT, X, Z
 
@@ -60,6 +66,22 @@ def pieces(arm):
         groups = np.array([names[max(v.groups, key=lambda g: g.weight).group] if v.groups else "" for v in ob.data.vertices])
         out.append((ob.name == "BaseMesh", posed(ob), groups, np.array([e.vertices[:] for e in ob.data.edges])))
     return out
+
+
+def take_pose(arm, sheet, folder):
+    """Leave the model as it was saved if it has a pose (True), or give it the rough one of outline.json (False)."""
+    saved = {b.name: b.matrix_basis.copy() for b in arm.pose.bones}
+    set_pose(arm, {})
+    if any(abs(x) > 1e-4 for b in arm.pose.bones for row in saved[b.name] - b.matrix_basis for x in row):
+        for b in arm.pose.bones:
+            b.matrix_basis = saved[b.name]
+        bpy.context.view_layer.update()
+        return True
+    if "pose" in sheet:
+        pose_like(arm, sheet["pose"], *pose_points(folder), {"l": 0, "r": 0})
+    else:
+        set_pose(arm, POSES["arms_down"])
+    return False
 
 
 def width(parts, part, z):
@@ -137,10 +159,8 @@ def main():
     arm.data.pose_position = "POSE"
     bpy.context.view_layer.update()
     joint = lambda b: np.array(arm.matrix_world @ arm.pose.bones[b].head)
-    shoulder, hand = joint("upperarm.l"), joint("hand.l")
-    posed_arms = shoulder[Z] - hand[Z] > 0.5 * np.linalg.norm(shoulder - hand)  # more than 30 degrees below level
-    if not posed_arms:
-        set_pose(arm, POSES["arms_down"])
+    final, rough = take_pose(arm, sheet, folder), "pose" in sheet
+    print("Compared in", "its own pose" if final else "the rough pose of outline.json" if rough else "the T-pose with its arms lowered")
     parts = pieces(arm)
     body = next(p for p in parts if p[0])
     floor = min(p[1][:, Z].min() for p in parts) - (0 if "standing" in arm else sheet.get("heel", 0))
@@ -160,7 +180,7 @@ def main():
         if r.get("clothes") and not arm.get("dressed"):
             print(f"{label:18}  not checked: the image shows clothes there, and the model isn't dressed")
             continue
-        got = None if r["part"].startswith("arm") and not posed_arms else \
+        got = None if r["part"].startswith("arm") and not (final or rough) else \
             width(parts, r["part"], floor + (sheet["sole"] - r["y"]) / tall * height)
         if got is None:
             print(f"{label:18}  not checked: no {r['part']} at that height in this step")
@@ -168,7 +188,7 @@ def main():
         want, got = (r["x"][1] - r["x"][0]) / tall, got / height
         row(label, want, got, got / want - 1, limits["width"])
     for label, (a, b, bone) in JOINTS.items():
-        if label in ("elbow", "wrist") and not posed_arms:
+        if label in ("elbow", "wrist") and not final:
             continue
         want = (sheet["sole"] - (points[a][1] + points[b][1]) / 2) / tall
         got = ((joint(f"{bone}.r")[Z] + joint(f"{bone}.l")[Z]) / 2 - floor) / height
