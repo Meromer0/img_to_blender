@@ -199,8 +199,13 @@ after the user agrees on the table, with the copy closed in Blender (use the ful
 - To change a proportion, edit `measures.json` and run it again. The original shape is stored in the copy (`base_shape` in
   the mesh, `base_bones` in the armature), and each run starts from it. **A new run discards any other edit to the
   vertices or bones**, so finish the proportions before the face.
-- It stops if the mesh has shape keys, and doesn't save if the result folds over itself or the body have a dent anywhere (like in the hips). The outline
-  check can't see that: look at the side view too.
+- It stops if the mesh has shape keys, and doesn't save if the result folds over itself. The outline check can't see that: look at the
+  side view too.
+- **Crease alarms**: it saves, but prints an `ALARM` for every place, anywhere on the body, where the skin bends over 15 degrees more than in
+  the base model. It can be a dent (like in the hips) or a fold that belongs there (between and under full breasts, a heavier body).
+  For each one, look at it up close with the body covered, from the front and the side. Fix it if it's a flaw; if you keep it, tell the
+  user where it is and why, and let them judge. The hint in brackets isn't a verdict: "natural fold" is never a reason to skip looking.
+  No alarms doesn't mean no dents: wide, shallow ones don't trigger it.
 - It prints base, target and result, marks rows off by more than 3%, and counts vertices that crossed to the other side of
   the body (should be 0). To check the saved file, run `measure_model.py` on it.
 - `hips_height` isn't supported, and `hips_w` / `hips_d` only guide the pelvis, because the thighs make most of the hip

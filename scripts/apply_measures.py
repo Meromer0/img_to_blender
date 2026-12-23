@@ -24,7 +24,8 @@ GAP = 0.004  # meters kept between each inner thigh and the middle
 OFFSETS = {"torso_length", "waist_height", "bust_height", "chin_to_shoulders"}
 FIXED = {"hips_w", "hips_d", "hips_height"}
 BREASTS = {"breast_out", "breast_w"}
-DENT = 15  # degrees the skin can bend more than in the base model, between two faces
+ALARM = 15  # degrees the skin can bend more than in the base model, between two faces, before someone has to look
+FOLD = 30  # degrees: where the base already bends this much nearby, the crease may be a natural fold
 EVEN = 12  # rounds of evening out the change between neighboring vertices
 
 
@@ -196,8 +197,9 @@ class Shape:
         return co, {b: (lambda v, f=f: f(np.asarray(v)[None, :])[0] + [0, 0, dz]) for b, f in bones.items()}
 
 
-def sharpest(ob, model, old, new):
-    """(degrees, place) of the skin's edge that bends the most compared with the base. Not under the jaw: neck and chin do meet there."""
+def alarms(ob, model, old, new):
+    """Places where the skin bends more than ALARM degrees over the base, the sharpest first: (place, base bend, new bend, hint).
+    It can't tell a flaw from a fold that belongs there, so someone has to look. Both sides of the body count as one place."""
     skin, sides = ob.data.materials.find("Skin"), {}
     faces = [tuple(p.vertices) for p in ob.data.polygons if p.material_index == skin]
     for i, f in enumerate(faces):
@@ -210,10 +212,21 @@ def sharpest(ob, model, old, new):
         n = np.cross(co[third] - co[first], co[last] - co[second])
         n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
         return np.degrees(np.arccos(np.clip((n[pair[:, 0]] * n[pair[:, 1]]).sum(axis=1), -1, 1)))
-    long = np.linalg.norm(new[edges[:, 0]] - new[edges[:, 1]], axis=1) > 0.006  # tiny faces turn easily, and it doesn't show
-    more = (bend(new) - bend(old)) * (long & ~np.isin(model.group[edges], ["kneck", "head"]).any(axis=1))
-    i = more.argmax()
-    return more[i], f"{model.group[edges[i, 0]]} {new[edges[i, 0]].round(2).tolist()}"
+    before, after, middle = bend(old), bend(new), old[edges].mean(axis=1)
+    long = [np.linalg.norm(co[edges[:, 0]] - co[edges[:, 1]], axis=1) for co in (old, new)]
+    group = np.array([g.rsplit(".", 1)[0] for g in model.group[edges[:, 0]]])
+    head = old[model.group == "head"]
+    skip = np.isin(group, list(ARM - {"upperarm", "forearm"} | {"foot", "toe"}))  # full of small folds, only scaled
+    skip |= (group == "head") & (middle[:, Y] < np.percentile(head[:, Y], 60))  # the face: step 2
+    more = np.where(skip | (long[1] < 0.006), 0, after - before)  # tiny faces turn easily, and it doesn't show
+    half, out = np.abs(middle) * [1, 0, 0] + middle * [0, 1, 1], []
+    while more.max() > ALARM:
+        i = more.argmax()
+        near = before[(np.linalg.norm(middle - middle[i], axis=1) < 0.02) & (long[0] > 0.004)].max()
+        hint = "natural fold, sharper?" if near > FOLD else "new crease"
+        out.append((f"{model.group[edges[i, 0]]} {new[edges[i]].mean(axis=0).round(2).tolist()}", before[i], after[i], hint))
+        more[np.linalg.norm(half - half[i], axis=1) < 0.05] = 0
+    return out
 
 
 def read_weights(ob):
@@ -313,10 +326,12 @@ def main():
     if folded.any():
         raise SystemExit("The mesh folds over itself: not saved. Check the rows marked above")
 
-    worst, where = sharpest(ob, model, shape.co, model.co)
-    print(f"Sharpest new crease: {worst:.0f} degrees, at {where}")
-    if worst > DENT:
-        raise SystemExit("The body has a dent or a corner there: not saved. Change the rows around it")
+    found = alarms(ob, model, shape.co, model.co)
+    print(f"Crease alarms: {len(found)}")
+    for place, before, after, hint in found:
+        print(f"  ALARM {place}: bends {after:.0f} degrees, {before:.0f} in the base ({hint})")
+    if found:
+        print("  Look at each one up close: fix the flaws, and tell the user what you kept and why. The hint isn't a verdict")
 
     inverse = np.array(ob.matrix_world.inverted())
     ob.data.vertices.foreach_set("co", (model.co @ inverse[:3, :3].T + inverse[:3, 3]).astype(np.float32).ravel())
