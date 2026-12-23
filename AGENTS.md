@@ -114,6 +114,13 @@ with the image. **In steps 1 and 5 only**, that includes the outline check (the 
   because `compare_measures.py` takes its second scale from it.
 - It compares widths and joint heights as fractions of the total height, writes `<step>_outline.png` with the model's outline over the
   image, never saves the `.blend`, and exits with an error if a row fails.
+- The arms and legs are drawn over the body in their own colors, so a hand on the face or the hip can be checked. They're always on top,
+  even if the limb is really behind (e.g. a hand behind the head).
+- **Give it `breasts`** in both steps: the circle that fits the breast that shows best, as a sphere sitting on the ribs. **Assume both breasts are the same size**: measure
+  only the most visible one, and use it for the other, even if that one looks smaller because it's hidden or turned away. **Fit the circle to the lines on the skin**
+  (the curve on the chest, the edge near the armpit), not to the edge of the clothes: a bikini or a neckline covers only part of the breast. It checks `breast_w`,
+  `breast_h` and their height; half-depth width is 1.73 times the radius. The depth it prints is a guess: judge it from the side. If an arm hides one edge
+  of the bust, leave out that width row and use the sphere.
 - **A failed row stops the work**: fix it, or show it to the user with the reason. Don't loosen a limit to make it pass.
 - **Give `outline.json` a `pose`** (rows of `stance.json`): in step 1 the check turns the hips, chest and head like the image, and the
   limbs follow the pose points, only for the comparison. Without it, a turned body fails rows that are right (a bust read -27%, really
@@ -181,7 +188,7 @@ Body mass and clipping:
 - Fix target warnings (thighs overlapping, hips too narrow, chest into the arms) before applying. They only check ratios:
   after applying, also run `scripts/clip_test.py` (see "Tests for each step").
 - **Ribcage and breasts are separate**: `underbust_w` / `underbust_d` are the ribcage right below the breasts, `breast_out` is how far the
-  breasts stand out from it (the cup), `breast_w` the width of one breast, and `breast_h` its height from the fold up. `bust_w` is only the front outline at their height. Never use `bust_w` to make a character bustier: the back grows too. In the front view `breast_out` can't be measured: estimate it, and
+  breasts stand out from it (the cup), `breast_w` the width of one breast, and `breast_h` its height from the fold up. `bust_w` is only the front outline at their height. Never use `bust_w` to make a character bustier: the back grows too. In the front view `breast_out` can't be measured: estimate it from the sphere (`breasts` in `outline.json`), and
   let the user judge it from the side. The base model's is small (2 cm), so its changes are big percentages.
 - If `torso_length` changes, read `bust_height` and `waist_height` from the image too, or they stay at the base model's height.
 - `high_hip_w` is halfway between the waist and the hip joints: raise it if the hips flare right below the waist.
