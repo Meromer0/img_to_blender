@@ -50,7 +50,7 @@ blender --background assets/models/<name>.blend --python-exit-code 1 --python sc
 - `apply_measures.py` then reshapes the mesh and the armature together. It also attaches the eyes, teeth and tongue to the head bone: they have no weights in the base model and would stay behind. The original shape is kept inside the copy, so it can be run again after changing the measures, but a new run discards other edits to the vertices or bones.
 
 **Checking each step**
-- `apply_measures.py` prints the base, target and result of each measure and marks the ones off by more than 3%. The hip outline is only approximate, because it mostly comes from the thighs.
+- `apply_measures.py` prints the base, target and result of each measure and marks the ones off by more than 3%. The hip outline is only approximate, because it mostly comes from the thighs. The ribcage and the breasts are separate measures, so one can change without the other.
 - `scripts/render_check.py` renders the front, side and back next to the reference image into `temp/<name>/`, with the body covered in a flat color until the character has clothes.
 - `scripts/compare_outline.py` compares the model's widths and joint heights with the image, as fractions of the total height, and draws the model's outline over the image. It reads the image's edges from `temp/<name>/outline.json`, not from the values the model was built with, so it also catches mistakes in those.
 - `scripts/clip_test.py` poses the model and counts the faces that go through each other.

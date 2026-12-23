@@ -23,6 +23,7 @@ ROUNDS = 12
 GAP = 0.004  # meters kept between each inner thigh and the middle
 OFFSETS = {"torso_length", "waist_height", "bust_height", "chin_to_shoulders"}
 FIXED = {"hips_w", "hips_d", "hips_height"}
+BREASTS = {"breast_out", "breast_w"}
 
 
 def smooth(x, nodes):
@@ -40,6 +41,7 @@ class Shape:
     def __init__(self, model, weights, base, leg):
         self.m, self.w, self.base, self.leg = model, weights, base, leg
         self.co, self.j = model.co.copy(), dict(model.joints)
+        self.under = model.underbust_z
         # Depth center of the trunk. It starts at the hip joints so the pelvis and the thighs scale around the same line
         spine = [self.j[b] for b in ("thigh.r", "spine.1", "spine.2", "spine.3", "spine.4", "kneck", "head")]
         spine = sorted((p for p in spine if p[Z] >= spine[0][Z]), key=lambda p: p[Z])
@@ -50,14 +52,33 @@ class Shape:
         head, neck = self.j["head"][Z], (self.j["kneck"][Z] + self.j["head"][Z]) / 2
         at = lambda row: hip + self.base[row] * self.leg
         z = v[:, Z]
-        w = smooth(z, {at("hips_height"): p["hips_w"], hip: p["hips_w"], at("waist_height"): p["waist_w"],
+        w = smooth(z, {at("hips_height"): p["hips_w"], hip: p["hips_w"], at("waist_height"): p["waist_w"], self.under: p["underbust_w"],
                        at("bust_height"): p["bust_w"], sh: p["shoulder_joints_w"], neck: p["neck_w"]})
         d = smooth(z, {at("hips_height"): p["hips_d"], hip: p["hips_d"], at("waist_height"): p["waist_d"],
-                       at("bust_height"): p["bust_d"], sh: (p["bust_d"] + p["neck_d"]) / 2, neck: p["neck_d"]})
+                       self.under: p["underbust_d"], sh: (p["underbust_d"] + p["neck_d"]) / 2, neck: p["neck_d"]})
         dz = smooth(z, {hip: 0, at("waist_height"): p["waist_height"], at("bust_height"): p["bust_height"],
                         sh: p["torso_length"], head: p["torso_length"] + p["chin_to_shoulders"]})
         cy = np.interp(z, self.spine_z, self.spine_y)
         return np.stack([v[:, X] * w, cy + (v[:, Y] - cy) * d, z + dz], axis=1)
+
+    def breasts(self, p):
+        """The base shape with only the breasts changed: a dome over each one, that fades out before the ribs and the back."""
+        out = self.co.copy()
+        for side in ("r", "l"):
+            index, weight = self.w[f"breast.{side}"]
+            core = self.co[index[weight > 0.95]]  # the area the breast bone moves alone, and the one where it leads
+            area = self.co[index[weight > 0.5]]
+            center, radius = (core.min(0) + core.max(0)) / 2, np.ptp(area, axis=0) / 2
+            r = self.co - center
+            tall = np.where(r[:, Z] < 0, center[Z] - self.under, radius[Z])  # it ends at the fold, so the ribs don't move
+            t = np.clip(1 - np.hypot(r[:, X] / radius[X], r[:, Z] / tall), 0, 1)
+            ahead = np.interp(self.co[:, Z], self.spine_z, self.spine_y) - self.co[:, Y]
+            t *= np.clip(ahead / ahead[index[weight > 0.95]].min(), 0, 1)
+            t = t * t * (3 - 2 * t)
+            out[:, Y] -= t * (p["breast_out"] - 1) * self.base["breast_out"] * self.leg
+            for axis in (X, Z):
+                out[:, axis] += t * (p["breast_w"] - 1) * r[:, axis]
+        return out
 
     def limb(self, v, a, b, new_a, stretch, wide, deep, shift=None):
         """Bone from joint a to joint b, moved to new_a. wide/deep: {position along the bone, 0-1: factor}."""
@@ -140,9 +161,9 @@ class Shape:
     def deform(self, p):
         """(vertices, bone name -> function that moves its head and tail)."""
         maps = self.maps(p)
-        co = np.zeros_like(self.co)
+        co, start = np.zeros_like(self.co), self.breasts(p)
         for b, (index, weight) in self.w.items():
-            co[index] += maps[b](self.co[index]) * weight[:, None]
+            co[index] += maps[b](start[index]) * weight[:, None]
         # Keep the soles on the same floor
         dz = self.co[:, Z].min() - co[:, Z].min()
         co[:, Z] += dz
@@ -218,17 +239,20 @@ def main():
     j = model.joint
     leg = np.linalg.norm(j("shin.r") - j("thigh.r")) + np.linalg.norm(j("foot.r") - j("shin.r"))
     shape = Shape(model, weights, base, leg)
-    p = {r: (target[r] - base[r]) * leg if r in OFFSETS else target[r] / base[r] for r in base}
+    p = {r: 1.0 if r in BREASTS else (target[r] - base[r]) * leg if r in OFFSETS else target[r] / base[r] for r in base}
 
-    for _ in range(ROUNDS):
+    # First everything else, then only the breasts: solved together, each one would correct the other's changes
+    for rows in [set(p) - FIXED - BREASTS] * ROUNDS + [BREASTS] * ROUNDS:
         model.co, move = shape.deform(p)
         model.joints = {b: move[b](v) for b, v in shape.j.items()}
+        model.underbust_z = move["spine.3"]([0, 0, shape.under])[Z]  # the same place of the body in every round
         got = measure(model)
-        for r in set(p) - FIXED:
+        for r in rows:
             if r in OFFSETS:
                 p[r] += 0.7 * (target[r] - got[r]) * leg
             else:
                 p[r] *= (target[r] / got[r]) ** 0.7
+        p |= {r: np.clip(p[r], 0.3, 6) for r in BREASTS}  # a target out of reach is marked in the table, it doesn't run away
 
     print(f"\n{'row':20}{'base':>8}{'target':>8}{'result':>8}")
     for r in base:

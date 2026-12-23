@@ -172,6 +172,13 @@ Body mass and clipping:
 - Depth follows width by default, so a wider limb also gets thicker. Override a `*_d` row if the character needs it.
 - Fix target warnings (thighs overlapping, hips too narrow, chest into the arms) before applying. They only check ratios:
   after applying, also run `scripts/clip_test.py` (see "Tests for each step").
+- **Ribcage and breasts are separate**: `underbust_w` / `underbust_d` are the ribcage right below the breasts, `breast_out` is how far the
+  breasts stand out from it (the cup), and `breast_w` the width of one breast. `bust_w` is only the front outline at their height. Never
+  use the ribcage to make a character bustier: the back grows too. In the front view `breast_out` can't be measured: estimate it, and
+  let the user judge it from the side. The base model's is small (2 cm), so its changes are big percentages.
+- Fuller breasts work well (tested up to +150%). Smaller ones flatten in the middle first, so `breast_w` misses its target.
+- `bust_height` and `bust_w` are read where the chest is deepest. A fuller cup can move that point by about 1 cm, so they can be marked in
+  the table without the ribcage having changed.
 - Blend changes between neighboring sections; don't scale one ring of the body on its own.
 - The model's ankle joint is very low (about 5 cm from the floor), so its shin looks long next to an image's. Don't take
   a small thigh/shin difference as a feature of the character.

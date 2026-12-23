@@ -8,6 +8,8 @@
 
 Every value is a ratio to the leg length (hip joint to knee joint to ankle joint), so images and models can be compared.
 *_w is the width seen from the front, *_d the depth seen from the side. Limbs are measured on the right side.
+The chest has three independent parts: underbust_* is the ribcage right below the breasts, breast_out how far the breasts stand
+out from it, and breast_w the width of one breast at half that distance. bust_w is the whole outline at their height.
 """
 import json
 from pathlib import Path
@@ -22,6 +24,8 @@ X, Y, Z = 0, 1, 2
 
 
 class Model:
+    underbust_z = None  # height of the fold under the breasts: measure() finds it, unless it's already set
+
     def __init__(self, mesh="BaseMesh", armature="armature"):
         ob, self.arm = bpy.data.objects[mesh], bpy.data.objects[armature]
         me = ob.data
@@ -96,6 +100,19 @@ def measure(m):
     for name, i in (("bust", bust), ("waist", waist), ("hips", hips)):
         r[f"{name}_height"] = levels[i] - hip[Z]
         r[f"{name}_w"], r[f"{name}_d"] = w[i], d[i]
+    del r["bust_d"]  # ribcage and breasts together: measured apart below
+
+    # The fold under the breasts: where the front moves forward the fastest between the waist and the bust
+    front = np.array([c[:, Y].min() if len(c) else 0 for c in cuts])
+    if m.underbust_z is None:
+        m.underbust_z = levels[waist + int(np.argmax(front[waist:bust - 3] - front[waist + 4:bust + 1]))]
+    under, c = m.section(np.array([0, 0, m.underbust_z]), np.array([0, 0, 1.0]), torso), cuts[bust]
+    r["underbust_w"], r["underbust_d"] = np.ptp(under[:, X]), np.ptp(under[:, Y])
+    r["breast_out"] = under[:, Y].min() - front[bust]
+    c = c[(c[:, X] < 0) & (c[:, Y] < (c[:, Y].min() + c[:, Y].max()) / 2)]
+    c = c[np.argsort(-c[:, X])]
+    xs = np.linspace(0, -c[:, X].min(), 400)
+    r["breast_w"] = np.ptp(xs[np.interp(xs, -c[:, X], c[:, Y]) < (under[:, Y].min() + front[bust]) / 2])
 
     # Limbs: cuts perpendicular to the bone. Arms are horizontal in the rest pose: their front width is vertical
     def limb(name, a, b, t, mask, axis):
