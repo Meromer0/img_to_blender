@@ -281,6 +281,10 @@ it for one group at a time, checking each one before the next. Without a group i
   proportions: the values are in meters, so check them first.
 - **It saves the copy**, in the standing pose if there are heels. The rest pose is still the T-pose with flat feet.
 - `outline` cuts a shell along any shape (armholes, fingerless gloves, boot tops), and `loose` with `wrinkles` makes baggy cloth.
+- For a strapless or halter top use `rim`, a smooth top edge around the torso: `outline` leaves it ragged near the armpits. Keep it below the
+  fold of the arm (about 4 cm under the armpit on the third character), or skin comes through with the arms down.
+- A tight skirt: `slit` with 0 `open` closes it at the back, `ruches` makes the folds across it, and `gap` keeps it over the pieces below.
+  Thin straps that climb over the shoulders use `via`, not `path`.
 - `taut` stretches a tight top straight across the chest. A collar is a closed `strap` around the neck, with the top's neckline
   reaching up under it.
 - Belts are `strap` pieces and buckles hang on them (`on`). A loose belt has to follow the thighs a bit (`bones`, `even`), or
